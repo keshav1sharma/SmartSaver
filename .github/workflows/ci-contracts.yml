@@ -1,0 +1,42 @@
+name: CI Contracts
+
+on:
+  pull_request:
+    paths:
+      - "contracts/**"
+      - "scripts/verify-configs.py"
+      - "scripts/export-openapi.sh"
+      - ".github/workflows/ci-contracts.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - "contracts/**"
+      - "scripts/verify-configs.py"
+      - "scripts/export-openapi.sh"
+      - ".github/workflows/ci-contracts.yml"
+
+jobs:
+  validate-contracts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install jsonschema
+        run: python3 -m pip install --disable-pip-version-check "jsonschema>=4.20,<5"
+
+      - name: Validate provider configs and run negative self-tests
+        run: python3 scripts/verify-configs.py --self-test
+
+      - name: Verify OpenAPI schema drift
+        run: |
+          if [ -f scripts/export-openapi.sh ]; then
+            bash scripts/export-openapi.sh
+            git diff --exit-code contracts/openapi.yaml
+          else
+            echo "scripts/export-openapi.sh not present yet; skipping OpenAPI drift check"
+          fi

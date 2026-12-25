@@ -1,0 +1,72 @@
+{
+  "schema_version": 1,
+  "platform_id": "flipkart_minutes",
+  "publish_seq": 1,
+  "min_client_version": "1.0.0",
+  "enabled": false,
+  "allowed_origins": [
+    "https://www.flipkart.com",
+    "https://1.rome.api.flipkart.com",
+    "https://2.rome.api.flipkart.com"
+  ],
+  "capabilities": {
+    "guest_search": true,
+    "warm_mode": "hidden_webview",
+    "address_sync_mode": "api",
+    "cart_transfer_mode": "server_rest",
+    "app_handoff_support": "home_with_tip",
+    "app_handoff_note": "Open Flipkart and tap Minutes to view your synced basket.",
+    "supports_read_only_cart_poll": true,
+    "supports_order_history": true,
+    "supports_coupons": false,
+    "supports_direct_cod": false
+  },
+  "fee_slabs": {
+    "min_order_paise": 9900,
+    "free_delivery_threshold_paise": 9900,
+    "base_delivery_fee_paise": 2500,
+    "small_cart_threshold_paise": 9900,
+    "small_cart_fee_paise": 0,
+    "handling_fee_paise": 0
+  },
+  "knobs": {
+    "searchMaxPages": { "value": 5, "type": "int", "min": 1, "max": 10 },
+    "searchResultLimit": { "value": 40, "type": "int", "min": 1, "max": 200 },
+    "cartMutationDelayMs": { "value": 350, "type": "int", "min": 0, "max": 5000 },
+    "maxDcRetries": { "value": 3, "type": "int", "min": 0, "max": 5 }
+  },
+  "rate_limits": {
+    "max_concurrent_requests": 2,
+    "search_cooldown_ms": 60000,
+    "challenge_cooldown_ms": 600000
+  },
+  "auth_signals": {
+    "expired_http_statuses": [401],
+    "expired_body_substrings": ["locationNotSet"],
+    "detect_html_on_json": true,
+    "challenged_http_statuses": [202, 403, 429],
+    "upgrade_required_statuses": [426]
+  },
+  "failover": {
+    "trigger_statuses": [406],
+    "trigger_body_substrings": ["dc change"],
+    "retry_origins": [
+      "https://1.rome.api.flipkart.com",
+      "https://2.rome.api.flipkart.com"
+    ]
+  },
+  "webview_rules": {
+    "block_subresource_types": ["image", "font", "video", "audio"],
+    "block_url_patterns": ["/sw.js"],
+    "allow_navigation_schemes": ["https", "upi", "tez", "gpay", "phonepe", "paytmmp", "credpay", "bhim"],
+    "block_navigation_schemes": ["intent", "android-app", "flipkart"]
+  },
+  "deep_links": {
+    "android_packages": ["com.flipkart.minutes.android", "com.flipkart.android"],
+    "ios_url_schemes": ["flipkart://"],
+    "checkout_candidates": ["https://www.flipkart.com/viewcart?marketplace=HYPERLOCAL"],
+    "app_home_url": "https://www.flipkart.com/flipkart-minutes-store?marketplace=HYPERLOCAL",
+    "store_listing_ids": { "android": "com.flipkart.android", "ios": "742044692" },
+    "fallback_web_url": "https://www.flipkart.com/viewcart?marketplace=HYPERLOCAL"
+  }
+}
