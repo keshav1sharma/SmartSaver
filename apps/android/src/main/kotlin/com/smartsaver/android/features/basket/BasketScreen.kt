@@ -51,13 +51,17 @@ import com.smartsaver.android.ui.components.SavingsPill
 import com.smartsaver.android.ui.components.StatusPill
 import com.smartsaver.android.ui.components.StoreChip
 import com.smartsaver.android.ui.theme.SmartSaverColors
+import com.smartsaver.core.model.AppHandoffSupport
 import com.smartsaver.core.model.CartQuote
 import com.smartsaver.core.model.QuoteFreshness
+import com.smartsaver.core.model.SplitCartPlan
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BasketScreen(
     viewModel: BasketViewModel,
+    onLaunchWebViewCheckout: (CartQuote) -> Unit = {},
+    onLaunchNativeCheckout: (CartQuote) -> Unit = {},
 ) {
     val state by viewModel.uiState.collectAsState()
 
@@ -164,6 +168,17 @@ fun BasketScreen(
                 }
             }
 
+            state.splitCartPlan
+                ?.takeIf { it.savingsVsBestSinglePaise >= 1_000L && it.legs.size == 2 }
+                ?.let { plan ->
+                    item {
+                        SplitCartRecommendationCard(
+                            plan = plan,
+                            onCheckoutLeg = viewModel::openCheckoutSheet,
+                        )
+                    }
+                }
+
             if (state.rankedQuotes.isNotEmpty()) {
                 item {
                     Text("Store totals (ranked lowest first)", style = MaterialTheme.typography.titleMedium)
@@ -226,14 +241,106 @@ fun BasketScreen(
                 Button(
                     onClick = {
                         viewModel.dismissCheckoutSheet()
-                        viewModel.markOrderedAndClear()
+                        onLaunchWebViewCheckout(quote)
                     },
                     modifier = Modifier.fillMaxWidth(),
                     colors = ButtonDefaults.buttonColors(containerColor = SmartSaverColors.EmeraldPrimary),
                 ) {
+                    Text("Open In-App Checkout")
+                }
+                if (quote.checkout.appHandoffSupport != AppHandoffSupport.UNSUPPORTED) {
+                    OutlinedButton(
+                        onClick = {
+                            viewModel.dismissCheckoutSheet()
+                            onLaunchNativeCheckout(quote)
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp),
+                    ) {
+                        Text("Open Native App (${meta.displayName})")
+                    }
+                }
+                OutlinedButton(
+                    onClick = {
+                        viewModel.dismissCheckoutSheet()
+                        viewModel.markOrderedAndClear()
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp),
+                ) {
                     Text("Confirm & Mark Ordered")
                 }
                 Spacer(modifier = Modifier.height(12.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun SplitCartRecommendationCard(
+    plan: SplitCartPlan,
+    onCheckoutLeg: (CartQuote) -> Unit,
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = SmartSaverColors.SavingsBg,
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.5.dp, SmartSaverColors.EmeraldPrimary),
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column {
+                    Text(
+                        text = "Split across 2 stores",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = SmartSaverColors.EmeraldDark,
+                    )
+                    Text(
+                        text = "Combined total ${PricingFormatter.formatInr(plan.combinedPayablePaise)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = SmartSaverColors.SlateMuted,
+                    )
+                }
+                SavingsPill(text = "Save ${PricingFormatter.formatInr(plan.savingsVsBestSinglePaise)}")
+            }
+
+            plan.legs.forEach { leg ->
+                val meta = StoreCatalog.metadata(leg.platformId)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(SmartSaverColors.SurfaceWhite, RoundedCornerShape(10.dp))
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        StoreChip(platformId = leg.platformId)
+                        Text(
+                            text = "${leg.lineItems.size} item${if (leg.lineItems.size == 1) "" else "s"} · ${PricingFormatter.formatInr(leg.netPayablePaise)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = { onCheckoutLeg(leg) },
+                        shape = RoundedCornerShape(8.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    ) {
+                        Text(meta.displayName, style = MaterialTheme.typography.labelSmall)
+                    }
+                }
             }
         }
     }

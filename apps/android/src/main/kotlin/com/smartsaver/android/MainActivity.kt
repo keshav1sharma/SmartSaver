@@ -1,5 +1,6 @@
 package com.smartsaver.android
 
+import android.content.Intent
 import android.os.Bundle
 import android.webkit.CookieManager
 import androidx.activity.ComponentActivity
@@ -20,14 +21,17 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import com.smartsaver.android.data.AppContainer
 import com.smartsaver.android.data.StoreCatalog
 import com.smartsaver.android.features.accounts.AccountSessionStore
@@ -39,7 +43,11 @@ import com.smartsaver.android.features.basket.BasketScreen
 import com.smartsaver.android.features.basket.BasketViewModel
 import com.smartsaver.android.features.search.SearchScreen
 import com.smartsaver.android.features.search.SearchViewModel
+import com.smartsaver.android.share.ShareTitleParser
 import com.smartsaver.android.ui.theme.SmartSaverTheme
+import com.smartsaver.android.webview.CheckoutWebViewActivity
+import com.smartsaver.core.domain.SplitCartOptimizer
+import com.smartsaver.core.model.CartQuote
 import com.smartsaver.core.model.PlatformId
 
 private enum class AppTab(val label: String, val icon: ImageVector) {
@@ -50,20 +58,47 @@ private enum class AppTab(val label: String, val icon: ImageVector) {
 }
 
 class MainActivity : ComponentActivity() {
+    private var incomingSharedQuery by mutableStateOf<String?>(null)
+    private var incomingShareToken by mutableLongStateOf(0L)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        captureSharedQuery(intent)
         val container = (application as SmartSaverApp).container
         setContent {
             SmartSaverTheme {
-                SmartSaverRoot(container = container)
+                SmartSaverRoot(
+                    container = container,
+                    sharedQuery = incomingSharedQuery,
+                    sharedQueryToken = incomingShareToken,
+                )
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        captureSharedQuery(intent)
+    }
+
+    private fun captureSharedQuery(intent: Intent?) {
+        val query = intent?.getStringExtra(ShareTitleParser.EXTRA_SHARED_QUERY)?.trim()
+        if (!query.isNullOrEmpty()) {
+            incomingSharedQuery = query
+            incomingShareToken += 1L
         }
     }
 }
 
 @Composable
-private fun SmartSaverRoot(container: AppContainer) {
+private fun SmartSaverRoot(
+    container: AppContainer,
+    sharedQuery: String?,
+    sharedQueryToken: Long,
+) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var activeTab by remember { mutableStateOf(AppTab.SEARCH) }
 
@@ -118,6 +153,10 @@ private fun SmartSaverRoot(container: AppContainer) {
         )
     }
 
+    val splitCartOptimizer = remember {
+        SplitCartOptimizer(configsByPlatform = StoreCatalog.defaultConfigs)
+    }
+
     val basketViewModel = remember {
         BasketViewModel(
             comparisonUseCaseFactory = container::createBasketComparisonUseCase,
@@ -126,7 +165,44 @@ private fun SmartSaverRoot(container: AppContainer) {
             accountPreferencesProvider = { accountsViewModel.uiState.value.preferencesByPlatform() },
             demoModeProvider = { searchViewModel.uiState.value.demoMode },
             scope = scope,
+            splitCartOptimizer = splitCartOptimizer,
         )
+    }
+
+    LaunchedEffect(sharedQueryToken) {
+        if (sharedQueryToken > 0L && !sharedQuery.isNullOrBlank()) {
+            activeTab = AppTab.SEARCH
+            searchViewModel.submitSearch(sharedQuery)
+        }
+    }
+
+    val launchInAppCheckout: (CartQuote) -> Unit = { quote ->
+        val config = StoreCatalog.defaultConfigs[quote.platformId]
+        val checkoutUrl = config?.deepLinks?.checkoutCandidates?.firstOrNull()
+            ?: config?.deepLinks?.fallbackWebUrl
+        if (config != null && checkoutUrl != null) {
+            val intent = CheckoutWebViewActivity.createIntent(
+                context = context,
+                platformId = quote.platformId,
+                checkoutUrl = checkoutUrl,
+                clearIndexedDbBeforeLoad = quote.platformId == PlatformId.INSTAMART,
+                appHandoffNote = quote.checkout.appHandoffNote ?: config.capabilities.appHandoffNote,
+                shareCartUrl = checkoutUrl,
+            )
+            context.startActivity(intent)
+        }
+    }
+
+    val launchNativeCheckout: (CartQuote) -> Unit = { quote ->
+        val config = StoreCatalog.defaultConfigs[quote.platformId]
+        if (config != null) {
+            CheckoutWebViewActivity.launchNativeHandoff(
+                context = context,
+                platformId = quote.platformId,
+                config = config,
+                shareCartUrl = config.deepLinks.checkoutCandidates.firstOrNull(),
+            )
+        }
     }
 
     val pinState by pinViewModel.uiState.collectAsState()
@@ -167,7 +243,11 @@ private fun SmartSaverRoot(container: AppContainer) {
                     storeContexts = pinState.storeContexts,
                     onOpenPinPicker = { activeTab = AppTab.PIN },
                 )
-                AppTab.BASKET -> BasketScreen(viewModel = basketViewModel)
+                AppTab.BASKET -> BasketScreen(
+                    viewModel = basketViewModel,
+                    onLaunchWebViewCheckout = launchInAppCheckout,
+                    onLaunchNativeCheckout = launchNativeCheckout,
+                )
                 AppTab.ACCOUNTS -> AccountsScreen(
                     viewModel = accountsViewModel,
                     onPreferencesChanged = basketViewModel::refreshComparison,
