@@ -1,0 +1,46 @@
+name: PR Lint
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  pull-requests: read
+
+jobs:
+  semantic-pr-title:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: amannn/action-semantic-pull-request@v5
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          types: |
+            feat
+            fix
+            chore
+            docs
+            refactor
+            test
+            ci
+            perf
+            build
+          scopes: |
+            repo
+            contracts
+            configs
+            backend
+            matching
+            sdk
+            shared-core
+            connectors
+            android
+            ios
+            extension
+            web
+            infra
+            ci
+          requireScope: true
+          subjectPattern: ^[a-z0-9].+$
+          subjectPatternError: |
+            The subject "{subject}" in "{title}" must start with a lowercase letter or digit.
