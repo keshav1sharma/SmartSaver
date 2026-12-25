@@ -1,0 +1,231 @@
+openapi: 3.1.0
+info:
+  title: SmartSaver Backend
+  description: Control plane and SKU identity backend for SmartSaver.
+  version: 0.1.0
+paths:
+  /v1/configs:
+    get:
+      tags:
+      - configs
+      summary: List Configs
+      operationId: list_configs_v1_configs_get
+      parameters:
+      - name: if-none-match
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: If-None-Match
+      - name: x-config-schema
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Config-Schema
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConfigsListResponse'
+        '304':
+          description: Not Modified
+        '426':
+          description: Upgrade Required
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /v1/configs/{platform_id}:
+    get:
+      tags:
+      - configs
+      summary: Get Config
+      operationId: get_config_v1_configs__platform_id__get
+      parameters:
+      - name: platform_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Platform Id
+      - name: if-none-match
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: If-None-Match
+      - name: x-config-schema
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Config-Schema
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProviderConfigPayload'
+        '304':
+          description: Not Modified
+        '404':
+          description: Platform config not found
+        '426':
+          description: Upgrade Required
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /healthz:
+    get:
+      tags:
+      - health
+      summary: Healthz
+      operationId: healthz_healthz_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+components:
+  schemas:
+    ConfigsListResponse:
+      properties:
+        configs:
+          items:
+            $ref: '#/components/schemas/ProviderConfigPayload'
+          type: array
+          title: Configs
+        poll_interval_sec:
+          type: integer
+          title: Poll Interval Sec
+      type: object
+      required:
+      - configs
+      - poll_interval_sec
+      title: ConfigsListResponse
+    HTTPValidationError:
+      properties:
+        detail:
+          items:
+            $ref: '#/components/schemas/ValidationError'
+          type: array
+          title: Detail
+      type: object
+      title: HTTPValidationError
+    HealthResponse:
+      properties:
+        status:
+          type: string
+          title: Status
+        db:
+          type: string
+          title: Db
+      type: object
+      required:
+      - status
+      - db
+      title: HealthResponse
+    ProviderConfigPayload:
+      properties:
+        schema_version:
+          type: integer
+          title: Schema Version
+        platform_id:
+          type: string
+          title: Platform Id
+        publish_seq:
+          type: integer
+          title: Publish Seq
+        min_client_version:
+          type: string
+          title: Min Client Version
+        enabled:
+          type: boolean
+          title: Enabled
+        allowed_origins:
+          items:
+            type: string
+          type: array
+          title: Allowed Origins
+        capabilities:
+          type: object
+          title: Capabilities
+        fee_slabs:
+          type: object
+          title: Fee Slabs
+        knobs:
+          type: object
+          title: Knobs
+        rate_limits:
+          type: object
+          title: Rate Limits
+        auth_signals:
+          type: object
+          title: Auth Signals
+        failover:
+          type: object
+          title: Failover
+        webview_rules:
+          type: object
+          title: Webview Rules
+        deep_links:
+          type: object
+          title: Deep Links
+      additionalProperties: true
+      type: object
+      required:
+      - schema_version
+      - platform_id
+      - publish_seq
+      - min_client_version
+      - enabled
+      - allowed_origins
+      - capabilities
+      - fee_slabs
+      - knobs
+      - rate_limits
+      - auth_signals
+      - failover
+      - webview_rules
+      - deep_links
+      title: ProviderConfigPayload
+    ValidationError:
+      properties:
+        loc:
+          items:
+            anyOf:
+            - type: string
+            - type: integer
+          type: array
+          title: Location
+        msg:
+          type: string
+          title: Message
+        type:
+          type: string
+          title: Error Type
+      type: object
+      required:
+      - loc
+      - msg
+      - type
+      title: ValidationError
