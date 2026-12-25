@@ -4,16 +4,24 @@ on:
   pull_request:
     paths:
       - "contracts/**"
+      - "packages/sdk-kotlin/**"
+      - "package.json"
+      - "openapitools.json"
       - "scripts/verify-configs.py"
       - "scripts/export-openapi.sh"
+      - "scripts/gen-kotlin-sdk.sh"
       - ".github/workflows/ci-contracts.yml"
   push:
     branches:
       - main
     paths:
       - "contracts/**"
+      - "packages/sdk-kotlin/**"
+      - "package.json"
+      - "openapitools.json"
       - "scripts/verify-configs.py"
       - "scripts/export-openapi.sh"
+      - "scripts/gen-kotlin-sdk.sh"
       - ".github/workflows/ci-contracts.yml"
 
 jobs:
@@ -25,6 +33,19 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9.15.4
 
       - name: Install jsonschema
         run: python3 -m pip install --disable-pip-version-check "jsonschema>=4.20,<5"
@@ -40,3 +61,11 @@ jobs:
           else
             echo "scripts/export-openapi.sh not present yet; skipping OpenAPI drift check"
           fi
+
+      - name: Verify Kotlin SDK drift
+        run: |
+          bash scripts/gen-kotlin-sdk.sh
+          test -z "$(git status --porcelain contracts/openapi.yaml packages/sdk-kotlin)"
+
+      - name: Compile generated Kotlin SDK (JVM)
+        run: ./gradlew :packages:sdk-kotlin:compileKotlinJvm --no-daemon
