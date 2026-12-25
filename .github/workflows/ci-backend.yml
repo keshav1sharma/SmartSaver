@@ -1,0 +1,72 @@
+name: Backend CI
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "backend/**"
+      - "contracts/openapi.yaml"
+      - "scripts/export-openapi.sh"
+      - ".github/workflows/ci-backend.yml"
+  pull_request:
+    paths:
+      - "backend/**"
+      - "contracts/openapi.yaml"
+      - "scripts/export-openapi.sh"
+      - ".github/workflows/ci-backend.yml"
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: smartsaver
+          POSTGRES_PASSWORD: smartsaver
+          POSTGRES_DB: smartsaver
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U smartsaver -d smartsaver"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      DATABASE_URL: postgresql+asyncpg://smartsaver:smartsaver@localhost:5432/smartsaver
+      TEST_DATABASE_URL: postgresql+asyncpg://smartsaver:smartsaver@localhost:5432/smartsaver_test
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          version: "0.6.14"
+
+      - name: Set up Python 3.12 and install dependencies
+        working-directory: backend
+        run: uv sync --frozen
+
+      - name: Run Alembic migrations
+        working-directory: backend
+        run: uv run alembic upgrade head
+
+      - name: Run Ruff lint
+        working-directory: backend
+        run: uv run ruff check .
+
+      - name: Run Mypy type check
+        working-directory: backend
+        run: uv run mypy app
+
+      - name: Run Pytest suite
+        working-directory: backend
+        run: uv run pytest
+
+      - name: Verify OpenAPI contract is up to date
+        run: |
+          bash scripts/export-openapi.sh
+          git diff --exit-code contracts/openapi.yaml
