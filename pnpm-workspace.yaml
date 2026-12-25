@@ -1,3 +1,4 @@
 packages:
   - "packages/sdk-ts"
   - "apps/web"
+  - "apps/extension"

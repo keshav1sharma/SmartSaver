@@ -1,0 +1,27 @@
+[
+  {
+    "id": 1,
+    "priority": 1,
+    "action": {
+      "type": "modifyHeaders",
+      "requestHeaders": [
+        {
+          "header": "x-entry-context",
+          "operation": "set",
+          "value": "bbnow"
+        },
+        {
+          "header": "x-entry-context-id",
+          "operation": "set",
+          "value": "10"
+        }
+      ]
+    },
+    "condition": {
+      "urlFilter": "||www.bigbasket.com/mapi/",
+      "resourceTypes": [
+        "xmlhttprequest"
+      ]
+    }
+  }
+]

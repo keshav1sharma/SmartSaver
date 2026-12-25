@@ -1,0 +1,55 @@
+{
+  "manifest_version": 3,
+  "name": "SmartSaver Price Compare",
+  "version": "0.1.0",
+  "description": "Compare quick-commerce grocery prices on-device without leaving your store tab.",
+  "permissions": [
+    "declarativeNetRequest",
+    "storage",
+    "activeTab"
+  ],
+  "host_permissions": [
+    "https://blinkit.com/*",
+    "https://www.zepto.com/*",
+    "https://bff-gateway.zepto.com/*",
+    "https://www.swiggy.com/*",
+    "https://www.bigbasket.com/*",
+    "https://www.flipkart.com/*",
+    "https://www.amazon.in/*",
+    "https://www.jiomart.com/*"
+  ],
+  "declarative_net_request": {
+    "rule_resources": [
+      {
+        "id": "dnr_session_headers",
+        "enabled": true,
+        "path": "rules/dnr_session_headers.json"
+      }
+    ]
+  },
+  "background": {
+    "service_worker": "background/service_worker.js",
+    "type": "module"
+  },
+  "action": {
+    "default_popup": "src/popup/popup.html",
+    "default_title": "SmartSaver"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://blinkit.com/*",
+        "https://www.zepto.com/*",
+        "https://www.swiggy.com/*",
+        "https://www.bigbasket.com/*",
+        "https://www.flipkart.com/*",
+        "https://www.amazon.in/*",
+        "https://www.jiomart.com/*"
+      ],
+      "js": [
+        "content/overlay.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
+}
