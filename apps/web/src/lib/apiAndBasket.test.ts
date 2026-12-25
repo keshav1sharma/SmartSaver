@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { SAMPLE_CATALOG } from "../data/catalog";
+import { QUICK_SEARCH_CHIPS, SAMPLE_CATALOG } from "../data/catalog";
 import { clusterSearchProducts } from "./api";
 import { basketReducer } from "./basketReducer";
 import type { ClusteredProduct } from "../types/domain";
@@ -59,6 +59,19 @@ describe("match clustering with live backend and offline fallback", () => {
     expect(outcome.matchFreshness).toBe("provisional");
     expect(outcome.products).toHaveLength(1);
     expect(outcome.products[0].id).toBe("tata-salt-1kg");
+  });
+
+  it("matches at least 1 catalog product for every quick-search chip", async () => {
+    const failingMatchApi = {
+      matchClusterV1MatchClusterPost: async () => {
+        throw new Error("Offline");
+      },
+    };
+
+    for (const chip of QUICK_SEARCH_CHIPS) {
+      const outcome = await clusterSearchProducts(chip, failingMatchApi);
+      expect(outcome.products.length, `Chip "${chip}" should match >= 1 product`).toBeGreaterThanOrEqual(1);
+    }
   });
 });
 

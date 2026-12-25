@@ -179,10 +179,15 @@ export function optimizeTwoStoreSplit(
       let subtotalB = 0;
       let countA = 0;
       let countB = 0;
+      let hasOosOnBoth = false;
 
       for (const item of items) {
         const offerA = item.product.offers[storeA];
         const offerB = item.product.offers[storeB];
+        if (!offerA.inStock && !offerB.inStock) {
+          hasOosOnBoth = true;
+          break;
+        }
         const priceA = offerA.inStock ? offerA.pricePaise : Number.MAX_SAFE_INTEGER;
         const priceB = offerB.inStock ? offerB.pricePaise : Number.MAX_SAFE_INTEGER;
 
@@ -211,7 +216,7 @@ export function optimizeTwoStoreSplit(
         }
       }
 
-      if (legAItems.length === 0 || legBItems.length === 0) {
+      if (hasOosOnBoth || legAItems.length === 0 || legBItems.length === 0) {
         continue;
       }
 

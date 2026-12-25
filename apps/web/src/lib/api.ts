@@ -49,6 +49,18 @@ function toBool(value: unknown, fallback: boolean): boolean {
   return typeof value === "boolean" ? value : fallback;
 }
 
+function toSafeHttpsUrl(value: unknown, fallback: string): string {
+  if (typeof value !== "string" || value.trim().length === 0) {
+    return fallback;
+  }
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === "https:" ? parsed.toString() : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
 export function mapProviderConfig(
   payload: ProviderConfigPayload
 ): StoreConfigSummary | null {
@@ -138,11 +150,11 @@ export function mapProviderConfig(
       ),
     },
     deepLinks: {
-      appHomeUrl: toStr(
+      appHomeUrl: toSafeHttpsUrl(
         linksObj.app_home_url,
         fallback?.deepLinks.appHomeUrl ?? "https://smartsaver.app"
       ),
-      fallbackWebUrl: toStr(
+      fallbackWebUrl: toSafeHttpsUrl(
         linksObj.fallback_web_url,
         fallback?.deepLinks.fallbackWebUrl ?? "https://smartsaver.app"
       ),
@@ -197,7 +209,7 @@ export async function fetchLiveStoreConfigs(): Promise<{
       return { configs: mapped, source: "backend" };
     }
   } catch {
-    // Graceful fallback when backend is offline
+    return { configs: FALLBACK_STORE_CONFIGS, source: "fallback" };
   }
   return { configs: FALLBACK_STORE_CONFIGS, source: "fallback" };
 }
@@ -208,18 +220,26 @@ export interface ClusterSearchOutcome {
   matchFreshness: "canonical" | "provisional";
 }
 
+function normalizeSearchText(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/(\d+)\s*(pieces?|pcs?)\b/g, "$1pc")
+    .replace(/(\d+)\s*(kg|g|ml|l)\b/g, "$1$2");
+}
+
 function filterCatalogByQuery(
   catalog: CatalogProduct[],
   query: string
 ): CatalogProduct[] {
-  const trimmed = query.trim().toLowerCase();
-  if (!trimmed) {
+  const normalizedQuery = normalizeSearchText(query.trim());
+  if (!normalizedQuery) {
     return catalog;
   }
-  const tokens = trimmed.split(/\s+/).filter(Boolean);
+  const tokens = normalizedQuery.split(/\s+/).filter(Boolean);
   return catalog.filter((item) => {
-    const haystack =
-      `${item.title} ${item.brand} ${item.category} ${item.packSummary}`.toLowerCase();
+    const haystack = normalizeSearchText(
+      `${item.title} ${item.brand} ${item.category} ${item.packSummary}`
+    );
     return tokens.every((token) => haystack.includes(token));
   });
 }

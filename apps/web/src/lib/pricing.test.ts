@@ -80,10 +80,10 @@ describe("integer-paise fee slab and unit pricing", () => {
   });
 
   it("normalizes unit price for pack_variance offers", () => {
-    const milk = SAMPLE_CATALOG[0];
-    expect(calculateUnitPricePaise(milk.offers.blinkit)).toBe(540);
-    expect(calculateUnitPricePaise(milk.offers.bbnow)).toBe(720);
-    expect(findBestOfferStore(milk.offers)).toBe("blinkit");
+    const oil = SAMPLE_CATALOG[2];
+    expect(calculateUnitPricePaise(oil.offers.bbnow)).toBe(1350);
+    expect(calculateUnitPricePaise(oil.offers.instamart)).toBe(1560);
+    expect(findBestOfferStore(oil.offers)).toBe("bbnow");
   });
 });
 
@@ -155,5 +155,36 @@ describe("2-store split-cart optimizer", () => {
     expect(plan).not.toBeNull();
     expect(plan!.savingsPaise).toBeGreaterThanOrEqual(1000);
     expect(plan!.combinedTotalPaise).toBeLessThan(plan!.bestSingleStoreTotalPaise);
+  });
+
+  it("skips store pairs where an item is OOS on both legs", () => {
+    const productA: ClusteredProduct = {
+      ...asClustered(1),
+      id: "oos-pair-a",
+      offers: {
+        ...asClustered(1).offers,
+        blinkit: { ...asClustered(1).offers.blinkit, pricePaise: 20000, inStock: false },
+        zepto: { ...asClustered(1).offers.zepto, pricePaise: 20000, inStock: false },
+        instamart: { ...asClustered(1).offers.instamart, pricePaise: 26000, inStock: true },
+        bbnow: { ...asClustered(1).offers.bbnow, pricePaise: 26000, inStock: true },
+      },
+    };
+    const productB: ClusteredProduct = {
+      ...asClustered(2),
+      id: "oos-pair-b",
+      offers: {
+        ...asClustered(2).offers,
+        blinkit: { ...asClustered(2).offers.blinkit, pricePaise: 20000, inStock: true },
+        zepto: { ...asClustered(2).offers.zepto, pricePaise: 20000, inStock: true },
+        instamart: { ...asClustered(2).offers.instamart, pricePaise: 20000, inStock: true },
+        bbnow: { ...asClustered(2).offers.bbnow, pricePaise: 20000, inStock: true },
+      },
+    };
+    const basket: BasketItem[] = [
+      { product: productA, quantity: 1 },
+      { product: productB, quantity: 1 },
+    ];
+    const plan = optimizeTwoStoreSplit(basket, buildConfigsMap());
+    expect(plan).toBeNull();
   });
 });

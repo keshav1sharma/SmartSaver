@@ -57,7 +57,9 @@ export function BasketView({
 
   const breakdowns = COMPARE_STORE_IDS.map((storeId) =>
     calculateStoreBasketTotal(basket, storeId, configsByStore[storeId].feeSlabs)
-  ).sort((a, b) => a.totalPaise - b.totalPaise);
+  ).sort(
+    (a, b) => a.missingItemCount - b.missingItemCount || a.totalPaise - b.totalPaise
+  );
 
   const bestSingle = breakdowns[0];
   const splitPlan = optimizeTwoStoreSplit(basket, configsByStore);
