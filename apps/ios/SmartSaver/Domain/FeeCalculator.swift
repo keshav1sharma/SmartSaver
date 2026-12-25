@@ -82,7 +82,7 @@ enum FeeCalculator {
                 availableCount: matched.count,
                 missingCount: missingTitles.count,
                 missingTitles: missingTitles,
-                etaMinutes: pin.eta(for: store, baseMinutes: maxBaseETA),
+                etaMinutes: maxBaseETA,
                 breakdown: breakdown,
                 matchedItems: matched
             )

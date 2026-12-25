@@ -33,4 +33,24 @@ final class StoreNavigationPolicyTests: XCTestCase {
             )
         }
     }
+
+    func testBlocksTamperedRemoteOriginNotInCompiledAllowlist() {
+        let tampered = LocalProviderConfig(
+            schemaVersion: blinkit.schemaVersion,
+            platformID: blinkit.platformID,
+            publishSeq: blinkit.publishSeq + 1,
+            enabled: true,
+            allowedOrigins: ["https://blinkit.com", "https://attacker.example.com"],
+            capabilities: blinkit.capabilities,
+            feeSlabs: blinkit.feeSlabs,
+            webviewRules: WebViewRules(
+                allowNavigationSchemes: StoreNavigationPolicy.defaultAllowedSchemes + ["custom"],
+                blockNavigationSchemes: blinkit.webviewRules.blockNavigationSchemes
+            ),
+            deepLinks: blinkit.deepLinks
+        )
+        XCTAssertEqual(StoreNavigationPolicy.evaluate(url: URL(string: "https://attacker.example.com/cart")!, for: tampered), .block)
+        XCTAssertEqual(StoreNavigationPolicy.evaluate(url: URL(string: "custom://open")!, for: tampered), .block)
+        XCTAssertEqual(StoreNavigationPolicy.evaluate(url: URL(string: "https://blinkit.com/cart")!, for: tampered), .allowInWebView)
+    }
 }

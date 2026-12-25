@@ -78,14 +78,14 @@ enum SplitCartOptimizer {
                         itemCount: itemsA.count,
                         itemTitles: itemsA.map(\.title),
                         breakdown: breakdownA,
-                        etaMinutes: pin.eta(for: storeA, baseMinutes: itemsA.map(\.baseETA).max() ?? 10)
+                        etaMinutes: itemsA.map(\.baseETA).max() ?? 10
                     )
                     let legB = SplitCartLeg(
                         store: storeB,
                         itemCount: itemsB.count,
                         itemTitles: itemsB.map(\.title),
                         breakdown: breakdownB,
-                        etaMinutes: pin.eta(for: storeB, baseMinutes: itemsB.map(\.baseETA).max() ?? 10)
+                        etaMinutes: itemsB.map(\.baseETA).max() ?? 10
                     )
                     let ordered = legA.breakdown.itemsSubtotalPaise >= legB.breakdown.itemsSubtotalPaise ? (legA, legB) : (legB, legA)
                     bestPlan = SplitCartPlan(
