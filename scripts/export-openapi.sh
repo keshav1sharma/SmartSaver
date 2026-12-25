@@ -6,8 +6,12 @@ OUTPUT_PATH="${REPO_ROOT}/contracts/openapi.yaml"
 
 mkdir -p "$(dirname "${OUTPUT_PATH}")"
 
+if ! command -v uv >/dev/null 2>&1; then
+  python3 -m pip install --disable-pip-version-check -q "uv>=0.6,<0.7"
+fi
+
 cd "${REPO_ROOT}/backend"
-uv run python -c '
+uv run --frozen python -c '
 import sys
 import yaml
 from pathlib import Path
