@@ -92,6 +92,156 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /v1/match/cluster:
+    post:
+      tags:
+      - match
+      summary: Match Cluster
+      operationId: match_cluster_v1_match_cluster_post
+      parameters:
+      - name: x-play-integrity-token
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Play-Integrity-Token
+      - name: x-app-attest-token
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-App-Attest-Token
+      - name: x-device-id
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Device-Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MatchClusterRequest'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MatchClusterResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /v1/match/resolve:
+    post:
+      tags:
+      - match
+      summary: Match Resolve
+      operationId: match_resolve_v1_match_resolve_post
+      parameters:
+      - name: x-play-integrity-token
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Play-Integrity-Token
+      - name: x-app-attest-token
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-App-Attest-Token
+      - name: x-device-id
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Device-Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MatchResolveRequest'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MatchResolveResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /v1/match/feedback:
+    post:
+      tags:
+      - match
+      summary: Match Feedback
+      operationId: match_feedback_v1_match_feedback_post
+      parameters:
+      - name: x-play-integrity-token
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Play-Integrity-Token
+      - name: x-app-attest-token
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-App-Attest-Token
+      - name: x-device-id
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Device-Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MatchFeedbackRequest'
+      responses:
+        '202':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MatchFeedbackResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /healthz:
     get:
       tags:
@@ -107,6 +257,27 @@ paths:
                 $ref: '#/components/schemas/HealthResponse'
 components:
   schemas:
+    ClusterOffer:
+      properties:
+        platform_id:
+          type: string
+          title: Platform Id
+        catalog_id:
+          type: string
+          title: Catalog Id
+        match_type:
+          type: string
+          enum:
+          - exact
+          - pack_variance
+          title: Match Type
+      additionalProperties: false
+      type: object
+      required:
+      - platform_id
+      - catalog_id
+      - match_type
+      title: ClusterOffer
     ConfigsListResponse:
       properties:
         configs:
@@ -144,6 +315,158 @@ components:
       - status
       - db
       title: HealthResponse
+    MatchCluster:
+      properties:
+        canonical_sku_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Canonical Sku Id
+        display_title:
+          type: string
+          title: Display Title
+        pack_summary:
+          type: string
+          title: Pack Summary
+        offers:
+          items:
+            $ref: '#/components/schemas/ClusterOffer'
+          type: array
+          title: Offers
+      additionalProperties: false
+      type: object
+      required:
+      - display_title
+      - pack_summary
+      - offers
+      title: MatchCluster
+    MatchClusterRequest:
+      properties:
+        query:
+          type: string
+          maxLength: 256
+          minLength: 1
+          title: Query
+        results_by_platform:
+          additionalProperties:
+            items:
+              $ref: '#/components/schemas/RawPlatformItem'
+            type: array
+          type: object
+          minProperties: 1
+          title: Results By Platform
+      additionalProperties: false
+      type: object
+      required:
+      - query
+      - results_by_platform
+      title: MatchClusterRequest
+    MatchClusterResponse:
+      properties:
+        clusters:
+          items:
+            $ref: '#/components/schemas/MatchCluster'
+          type: array
+          title: Clusters
+        match_freshness:
+          type: string
+          enum:
+          - canonical
+          - provisional
+          title: Match Freshness
+      additionalProperties: false
+      type: object
+      required:
+      - clusters
+      - match_freshness
+      title: MatchClusterResponse
+    MatchFeedbackRequest:
+      properties:
+        source_canonical_sku_id:
+          type: string
+          format: uuid
+          title: Source Canonical Sku Id
+        platform_id:
+          type: string
+          maxLength: 64
+          minLength: 1
+          title: Platform Id
+        rejected_catalog_id:
+          type: string
+          maxLength: 128
+          minLength: 1
+          title: Rejected Catalog Id
+        chosen_catalog_id:
+          anyOf:
+          - type: string
+            maxLength: 128
+          - type: 'null'
+          title: Chosen Catalog Id
+      additionalProperties: false
+      type: object
+      required:
+      - source_canonical_sku_id
+      - platform_id
+      - rejected_catalog_id
+      title: MatchFeedbackRequest
+    MatchFeedbackResponse:
+      properties:
+        feedback_id:
+          type: string
+          format: uuid
+          title: Feedback Id
+        status:
+          type: string
+          enum:
+          - pending
+          - promoted
+          - rejected
+          title: Status
+        attested_report_count:
+          type: integer
+          title: Attested Report Count
+      additionalProperties: false
+      type: object
+      required:
+      - feedback_id
+      - status
+      - attested_report_count
+      title: MatchFeedbackResponse
+    MatchResolveRequest:
+      properties:
+        target_platforms:
+          items:
+            type: string
+          type: array
+          maxItems: 16
+          minItems: 1
+          title: Target Platforms
+        items:
+          items:
+            $ref: '#/components/schemas/ResolveInputItem'
+          type: array
+          maxItems: 50
+          minItems: 1
+          title: Items
+      additionalProperties: false
+      type: object
+      required:
+      - target_platforms
+      - items
+      title: MatchResolveRequest
+    MatchResolveResponse:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/ResolvedItemResult'
+          type: array
+          title: Items
+      additionalProperties: false
+      type: object
+      required:
+      - items
+      title: MatchResolveResponse
     ProviderConfigPayload:
       properties:
         schema_version:
@@ -208,6 +531,106 @@ components:
       - webview_rules
       - deep_links
       title: ProviderConfigPayload
+    RawPlatformItem:
+      properties:
+        catalog_id:
+          type: string
+          maxLength: 128
+          minLength: 1
+          title: Catalog Id
+        raw_title:
+          type: string
+          maxLength: 512
+          minLength: 1
+          title: Raw Title
+        raw_pack_text:
+          type: string
+          maxLength: 128
+          title: Raw Pack Text
+          default: ''
+        brand:
+          anyOf:
+          - type: string
+            maxLength: 128
+          - type: 'null'
+          title: Brand
+        image_url:
+          anyOf:
+          - type: string
+            maxLength: 1024
+          - type: 'null'
+          title: Image Url
+      additionalProperties: false
+      type: object
+      required:
+      - catalog_id
+      - raw_title
+      title: RawPlatformItem
+    ResolveInputItem:
+      properties:
+        platform_id:
+          type: string
+          maxLength: 64
+          minLength: 1
+          title: Platform Id
+        catalog_id:
+          type: string
+          maxLength: 128
+          minLength: 1
+          title: Catalog Id
+        raw_title:
+          type: string
+          maxLength: 512
+          minLength: 1
+          title: Raw Title
+        raw_pack_text:
+          type: string
+          maxLength: 128
+          title: Raw Pack Text
+          default: ''
+      additionalProperties: false
+      type: object
+      required:
+      - platform_id
+      - catalog_id
+      - raw_title
+      title: ResolveInputItem
+    ResolvedItemResult:
+      properties:
+        source_platform_id:
+          type: string
+          title: Source Platform Id
+        source_catalog_id:
+          type: string
+          title: Source Catalog Id
+        canonical_sku_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Canonical Sku Id
+        resolved_catalog_ids:
+          additionalProperties:
+            type: string
+          type: object
+          title: Resolved Catalog Ids
+        needs_search_platforms:
+          items:
+            type: string
+          type: array
+          title: Needs Search Platforms
+        normalized_search_query:
+          type: string
+          title: Normalized Search Query
+      additionalProperties: false
+      type: object
+      required:
+      - source_platform_id
+      - source_catalog_id
+      - resolved_catalog_ids
+      - needs_search_platforms
+      - normalized_search_query
+      title: ResolvedItemResult
     ValidationError:
       properties:
         loc:
