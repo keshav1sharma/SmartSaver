@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { COMPARE_STORE_IDS, STORE_METADATA } from "../data/catalog";
 import {
   calculateStoreBasketTotal,
@@ -8,12 +8,16 @@ import {
 import type {
   BasketItem,
   CompareStoreId,
+  LocalityOption,
   StoreConfigSummary,
 } from "../types/domain";
+
+const LIVE_BILL_STORES = new Set<CompareStoreId>(["blinkit", "zepto"]);
 
 interface BasketViewProps {
   basket: BasketItem[];
   configsByStore: Record<CompareStoreId, StoreConfigSummary>;
+  locality?: LocalityOption;
   onIncrementItem: (productId: string) => void;
   onDecrementItem: (productId: string) => void;
   onRemoveItem: (productId: string) => void;
@@ -24,6 +28,7 @@ interface BasketViewProps {
 export function BasketView({
   basket,
   configsByStore,
+  locality,
   onIncrementItem,
   onDecrementItem,
   onRemoveItem,
@@ -33,6 +38,17 @@ export function BasketView({
   const [handoffStoreId, setHandoffStoreId] = useState<CompareStoreId | null>(
     null
   );
+
+  useEffect(() => {
+    if (!handoffStoreId) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setHandoffStoreId(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [handoffStoreId]);
 
   if (basket.length === 0) {
     return (
@@ -62,6 +78,15 @@ export function BasketView({
   );
 
   const bestSingle = breakdowns[0];
+  const pricedTotals = breakdowns
+    .filter((b) => b.itemCount > 0)
+    .map((b) => b.totalPaise);
+  const minTotalPaise =
+    pricedTotals.length > 0 ? Math.min(...pricedTotals) : 0;
+  const maxTotalPaise =
+    pricedTotals.length > 0 ? Math.max(...pricedTotals) : 0;
+  const bestSavingsVsHighestPaise = Math.max(0, maxTotalPaise - minTotalPaise);
+  const etaDeltaMin = locality?.etaDeltaMin ?? 0;
   const splitPlan = optimizeTwoStoreSplit(basket, configsByStore);
   const handoffConfig = handoffStoreId ? configsByStore[handoffStoreId] : null;
 
@@ -178,6 +203,13 @@ export function BasketView({
             </div>
           )}
 
+          {basket.length >= 2 && !splitPlan && (
+            <div className="split-info-banner" role="status">
+              Single-store checkout wins here — no 2-store split saves ₹10+
+              after extra delivery &amp; handling fees.
+            </div>
+          )}
+
           <h2 className="panel-title">Single-Store Total Comparison</h2>
           <div className="store-totals-grid">
             {breakdowns.map((b) => {
@@ -188,6 +220,13 @@ export function BasketView({
                 100,
                 Math.round((b.subtotalPaise * 100) / Math.max(1, freeThreshold))
               );
+              const inStockEtas = basket
+                .map((item) => item.product.offers[b.storeId])
+                .filter((offer) => offer?.inStock)
+                .map((offer) => offer.etaMinutes + etaDeltaMin);
+              const storeEtaMin =
+                inStockEtas.length > 0 ? Math.max(...inStockEtas) : null;
+              const isLiveBill = LIVE_BILL_STORES.has(b.storeId);
 
               return (
                 <div
@@ -208,6 +247,25 @@ export function BasketView({
                     <span className="store-grand-total">
                       {formatRupees(b.totalPaise)}
                     </span>
+                  </div>
+
+                  <div className="store-meta-pills">
+                    {storeEtaMin !== null && (
+                      <span className="meta-pill">{storeEtaMin} mins</span>
+                    )}
+                    <span
+                      className={`meta-pill ${
+                        isLiveBill ? "is-live-bill" : "is-est-fees"
+                      }`}
+                    >
+                      {isLiveBill ? "Live Bill" : "Est. Fees"}
+                    </span>
+                    {isCheapest && bestSavingsVsHighestPaise > 0 && (
+                      <span className="savings-pill">
+                        Save {formatRupees(bestSavingsVsHighestPaise)} vs
+                        highest
+                      </span>
+                    )}
                   </div>
 
                   <div className="fee-lines">
@@ -269,8 +327,12 @@ export function BasketView({
           role="dialog"
           aria-modal="true"
           aria-labelledby="handoff-modal-title"
+          onClick={() => setHandoffStoreId(null)}
         >
-          <div className="modal-card">
+          <div
+            className="modal-card"
+            onClick={(event) => event.stopPropagation()}
+          >
             <div className="modal-head">
               <h3 id="handoff-modal-title">
                 {handoffConfig.displayName} Checkout Handoff

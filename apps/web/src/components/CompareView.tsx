@@ -139,6 +139,15 @@ export function CompareView({
           {products.map((product) => {
             const bestStore = findBestOfferStore(product.offers);
             const qty = getBasketQty(product.id);
+            const inStockPrices = COMPARE_STORE_IDS.map(
+              (id) => product.offers[id]
+            )
+              .filter((offer) => offer.inStock)
+              .map((offer) => offer.pricePaise);
+            const priceSpreadPaise =
+              inStockPrices.length >= 2
+                ? Math.max(...inStockPrices) - Math.min(...inStockPrices)
+                : 0;
 
             return (
               <article key={product.id} className="product-card">
@@ -147,6 +156,11 @@ export function CompareView({
                     <div className="product-meta-row">
                       <span className="category-tag">{product.category}</span>
                       <span className="pack-tag">{product.packSummary}</span>
+                      {priceSpreadPaise > 0 && (
+                        <span className="savings-pill">
+                          Save {formatRupees(priceSpreadPaise)} across stores
+                        </span>
+                      )}
                     </div>
                     <h2 className="product-title">{product.title}</h2>
                   </div>

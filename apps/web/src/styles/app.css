@@ -369,8 +369,57 @@ code {
 .product-meta-row {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
   margin-bottom: 4px;
+}
+
+.savings-pill {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--emerald-soft);
+  border: 1px solid var(--emerald-border);
+  color: var(--emerald-hover);
+  font-variant-numeric: tabular-nums;
+}
+
+.store-meta-pills {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.meta-pill {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--bg-muted);
+  color: var(--ink-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.meta-pill.is-live-bill {
+  background: var(--emerald-soft);
+  border: 1px solid var(--emerald-border);
+  color: var(--emerald-hover);
+}
+
+.meta-pill.is-est-fees {
+  background: var(--amber-soft);
+  color: var(--amber-text);
+}
+
+.split-info-banner {
+  background: var(--bg-muted);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 10px 14px;
+  font-size: 13px;
+  color: var(--ink-secondary);
 }
 
 .category-tag,
@@ -924,6 +973,42 @@ code {
 
   .basket-layout {
     grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 640px) {
+  .header-inner {
+    padding: 10px 14px;
+    gap: 10px;
+  }
+
+  .brand-block {
+    order: 1;
+  }
+
+  .brand-subtitle {
+    display: none;
+  }
+
+  .health-pill {
+    order: 2;
+    padding: 5px 10px;
+    font-size: 11px;
+  }
+
+  .nav-tabs {
+    order: 3;
+    width: 100%;
+    overflow-x: auto;
+    justify-content: space-between;
+  }
+
+  .nav-tab {
+    flex: 1 0 auto;
+    justify-content: center;
+    padding: 7px 10px;
+    font-size: 12px;
+    white-space: nowrap;
   }
 }
 
