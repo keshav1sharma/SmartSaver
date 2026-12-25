@@ -16,6 +16,12 @@ dependencyResolutionManagement {
 
 rootProject.name = "SmartSaver"
 
-include(":packages:sdk-kotlin")
-include(":packages:shared-core")
-include(":apps:android")
+listOf(
+    ":packages:sdk-kotlin" to "packages/sdk-kotlin",
+    ":packages:shared-core" to "packages/shared-core",
+    ":apps:android" to "apps/android",
+).forEach { (projectPath, dirPath) ->
+    if (file(dirPath).isDirectory) {
+        include(projectPath)
+    }
+}

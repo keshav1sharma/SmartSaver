@@ -26,10 +26,15 @@ verify-configs:
 	fi
 
 gen-contracts:
-	@if [ -f scripts/export-openapi.sh ] && [ -f scripts/gen-kotlin-sdk.sh ]; then \
-		bash scripts/export-openapi.sh && bash scripts/gen-kotlin-sdk.sh; \
+	@if [ -f scripts/export-openapi.sh ]; then \
+		bash scripts/export-openapi.sh; \
 	else \
-		echo "contract generation scripts not present yet; skipping gen-contracts"; \
+		echo "scripts/export-openapi.sh not present yet; skipping OpenAPI export"; \
+	fi
+	@if [ -f scripts/gen-kotlin-sdk.sh ]; then \
+		bash scripts/gen-kotlin-sdk.sh; \
+	else \
+		echo "scripts/gen-kotlin-sdk.sh not present yet; skipping Kotlin SDK codegen"; \
 	fi
 
 mobile-test:
