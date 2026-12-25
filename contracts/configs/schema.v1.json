@@ -1,0 +1,447 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://smartsaver.app/contracts/configs/schema.v1.json",
+  "title": "ProviderConfig",
+  "description": "Declarative remote configuration schema for SmartSaver quick-commerce store connectors.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "platform_id",
+    "publish_seq",
+    "min_client_version",
+    "enabled",
+    "allowed_origins",
+    "capabilities",
+    "fee_slabs",
+    "knobs",
+    "rate_limits",
+    "auth_signals",
+    "failover",
+    "webview_rules",
+    "deep_links"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "platform_id": {
+      "type": "string",
+      "enum": [
+        "blinkit",
+        "zepto",
+        "instamart",
+        "bbnow",
+        "flipkart_minutes",
+        "amazon_now",
+        "jiomart"
+      ]
+    },
+    "publish_seq": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "min_client_version": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+$"
+    },
+    "enabled": {
+      "type": "boolean"
+    },
+    "allowed_origins": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/httpsOrigin"
+      }
+    },
+    "capabilities": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "guest_search",
+        "warm_mode",
+        "address_sync_mode",
+        "cart_transfer_mode",
+        "app_handoff_support",
+        "app_handoff_note",
+        "supports_read_only_cart_poll",
+        "supports_order_history",
+        "supports_coupons",
+        "supports_direct_cod"
+      ],
+      "properties": {
+        "guest_search": {
+          "type": "boolean"
+        },
+        "warm_mode": {
+          "type": "string",
+          "enum": ["none", "native_http_seed", "hidden_webview"]
+        },
+        "address_sync_mode": {
+          "type": "string",
+          "enum": [
+            "header",
+            "cookie",
+            "api",
+            "glow_saved_address",
+            "guided_webview"
+          ]
+        },
+        "cart_transfer_mode": {
+          "type": "string",
+          "enum": [
+            "server_rest",
+            "local_storage_preload",
+            "share_cart_deeplink"
+          ]
+        },
+        "app_handoff_support": {
+          "type": "string",
+          "enum": [
+            "direct_cart",
+            "home_with_tip",
+            "clear_first_tip",
+            "unsupported"
+          ]
+        },
+        "app_handoff_note": {
+          "type": "string",
+          "minLength": 1
+        },
+        "supports_read_only_cart_poll": {
+          "type": "boolean"
+        },
+        "supports_order_history": {
+          "type": "boolean"
+        },
+        "supports_coupons": {
+          "type": "boolean"
+        },
+        "supports_direct_cod": {
+          "type": "boolean"
+        }
+      }
+    },
+    "fee_slabs": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "min_order_paise",
+        "free_delivery_threshold_paise",
+        "base_delivery_fee_paise",
+        "small_cart_threshold_paise",
+        "small_cart_fee_paise",
+        "handling_fee_paise"
+      ],
+      "properties": {
+        "min_order_paise": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "free_delivery_threshold_paise": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "base_delivery_fee_paise": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "small_cart_threshold_paise": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "small_cart_fee_paise": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "handling_fee_paise": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "knobs": {
+      "type": "object",
+      "additionalProperties": {
+        "oneOf": [
+          { "$ref": "#/$defs/intKnob" },
+          { "$ref": "#/$defs/regexKnob" }
+        ]
+      }
+    },
+    "rate_limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "max_concurrent_requests",
+        "search_cooldown_ms",
+        "challenge_cooldown_ms"
+      ],
+      "properties": {
+        "max_concurrent_requests": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16
+        },
+        "search_cooldown_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "challenge_cooldown_ms": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "auth_signals": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "expired_http_statuses",
+        "expired_body_substrings",
+        "detect_html_on_json",
+        "challenged_http_statuses",
+        "upgrade_required_statuses"
+      ],
+      "properties": {
+        "expired_http_statuses": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/httpStatus"
+          }
+        },
+        "expired_body_substrings": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "detect_html_on_json": {
+          "type": "boolean"
+        },
+        "challenged_http_statuses": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/httpStatus"
+          }
+        },
+        "upgrade_required_statuses": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/httpStatus"
+          }
+        }
+      }
+    },
+    "failover": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "trigger_statuses",
+        "trigger_body_substrings",
+        "retry_origins"
+      ],
+      "properties": {
+        "trigger_statuses": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/httpStatus"
+          }
+        },
+        "trigger_body_substrings": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "retry_origins": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/httpsOrigin"
+          }
+        }
+      }
+    },
+    "webview_rules": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "block_subresource_types",
+        "block_url_patterns",
+        "allow_navigation_schemes",
+        "block_navigation_schemes"
+      ],
+      "properties": {
+        "block_subresource_types": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": [
+              "image",
+              "font",
+              "video",
+              "audio",
+              "stylesheet",
+              "media"
+            ]
+          }
+        },
+        "block_url_patterns": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "allow_navigation_schemes": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9+.-]*$"
+          }
+        },
+        "block_navigation_schemes": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9+.-]*$"
+          }
+        }
+      }
+    },
+    "deep_links": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "android_packages",
+        "ios_url_schemes",
+        "checkout_candidates",
+        "app_home_url",
+        "store_listing_ids",
+        "fallback_web_url"
+      ],
+      "properties": {
+        "android_packages": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "ios_url_schemes": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9+.-]*://$"
+          }
+        },
+        "checkout_candidates": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/httpsUrl"
+          }
+        },
+        "app_home_url": {
+          "$ref": "#/$defs/httpsUrl"
+        },
+        "store_listing_ids": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["android", "ios"],
+          "properties": {
+            "android": {
+              "type": "string",
+              "minLength": 1
+            },
+            "ios": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "fallback_web_url": {
+          "$ref": "#/$defs/httpsUrl"
+        }
+      }
+    }
+  },
+  "$defs": {
+    "httpsOrigin": {
+      "type": "string",
+      "pattern": "^https://[a-zA-Z0-9.-]+$"
+    },
+    "httpsUrl": {
+      "type": "string",
+      "pattern": "^https://[^\\s]+$"
+    },
+    "httpStatus": {
+      "type": "integer",
+      "minimum": 100,
+      "maximum": 599
+    },
+    "intKnob": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["value", "type", "min", "max"],
+      "properties": {
+        "value": {
+          "type": "integer"
+        },
+        "type": {
+          "type": "string",
+          "const": "int"
+        },
+        "min": {
+          "type": "integer"
+        },
+        "max": {
+          "type": "integer"
+        }
+      }
+    },
+    "regexKnob": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["value", "type", "pattern"],
+      "properties": {
+        "value": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string",
+          "const": "regex"
+        },
+        "pattern": {
+          "type": "string",
+          "minLength": 1
+        },
+        "min_floor": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    }
+  }
+}

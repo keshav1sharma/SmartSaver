@@ -1,0 +1,65 @@
+{
+  "schema_version": 1,
+  "platform_id": "bbnow",
+  "publish_seq": 1,
+  "min_client_version": "1.0.0",
+  "enabled": true,
+  "allowed_origins": [
+    "https://www.bigbasket.com"
+  ],
+  "capabilities": {
+    "guest_search": true,
+    "warm_mode": "native_http_seed",
+    "address_sync_mode": "api",
+    "cart_transfer_mode": "server_rest",
+    "app_handoff_support": "home_with_tip",
+    "app_handoff_note": "Open BB Now to review your synced basket and complete payment.",
+    "supports_read_only_cart_poll": true,
+    "supports_order_history": false,
+    "supports_coupons": false,
+    "supports_direct_cod": false
+  },
+  "fee_slabs": {
+    "min_order_paise": 9900,
+    "free_delivery_threshold_paise": 19900,
+    "base_delivery_fee_paise": 2500,
+    "small_cart_threshold_paise": 9900,
+    "small_cart_fee_paise": 2000,
+    "handling_fee_paise": 900
+  },
+  "knobs": {
+    "searchPages": { "value": 2, "type": "int", "min": 1, "max": 5 },
+    "cartMutationDelayMs": { "value": 350, "type": "int", "min": 0, "max": 5000 }
+  },
+  "rate_limits": {
+    "max_concurrent_requests": 2,
+    "search_cooldown_ms": 60000,
+    "challenge_cooldown_ms": 600000
+  },
+  "auth_signals": {
+    "expired_http_statuses": [401],
+    "expired_body_substrings": [],
+    "detect_html_on_json": true,
+    "challenged_http_statuses": [202, 403, 429],
+    "upgrade_required_statuses": [426]
+  },
+  "failover": {
+    "trigger_statuses": [],
+    "trigger_body_substrings": [],
+    "retry_origins": []
+  },
+  "webview_rules": {
+    "block_subresource_types": ["image", "font", "video", "audio"],
+    "block_url_patterns": [],
+    "allow_navigation_schemes": ["https", "upi", "tez", "gpay", "phonepe", "paytmmp", "credpay", "bhim"],
+    "block_navigation_schemes": ["intent", "android-app"]
+  },
+  "deep_links": {
+    "android_packages": ["com.bigbasket.mobileapp"],
+    "ios_url_schemes": ["bigbasket://"],
+    "checkout_candidates": ["https://www.bigbasket.com/basket/"],
+    "app_home_url": "https://www.bigbasket.com/",
+    "store_listing_ids": { "android": "com.bigbasket.mobileapp", "ios": "660683603" },
+    "fallback_web_url": "https://www.bigbasket.com/basket/"
+  }
+}

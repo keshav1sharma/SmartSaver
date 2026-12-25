@@ -1,0 +1,68 @@
+{
+  "schema_version": 1,
+  "platform_id": "blinkit",
+  "publish_seq": 1,
+  "min_client_version": "1.0.0",
+  "enabled": true,
+  "allowed_origins": [
+    "https://blinkit.com",
+    "https://www.blinkit.com"
+  ],
+  "capabilities": {
+    "guest_search": true,
+    "warm_mode": "none",
+    "address_sync_mode": "header",
+    "cart_transfer_mode": "share_cart_deeplink",
+    "app_handoff_support": "direct_cart",
+    "app_handoff_note": "Opens Blinkit directly with your synced cart via share-cart link.",
+    "supports_read_only_cart_poll": false,
+    "supports_order_history": true,
+    "supports_coupons": false,
+    "supports_direct_cod": false
+  },
+  "fee_slabs": {
+    "min_order_paise": 9900,
+    "free_delivery_threshold_paise": 19900,
+    "base_delivery_fee_paise": 2500,
+    "small_cart_threshold_paise": 9900,
+    "small_cart_fee_paise": 2000,
+    "handling_fee_paise": 900
+  },
+  "knobs": {
+    "searchPages": { "value": 3, "type": "int", "min": 1, "max": 6 },
+    "searchPageSize": { "value": 12, "type": "int", "min": 1, "max": 48 },
+    "searchResultLimit": { "value": 40, "type": "int", "min": 1, "max": 200 },
+    "cartMutationDelayMs": { "value": 350, "type": "int", "min": 0, "max": 5000 }
+  },
+  "rate_limits": {
+    "max_concurrent_requests": 3,
+    "search_cooldown_ms": 60000,
+    "challenge_cooldown_ms": 600000
+  },
+  "auth_signals": {
+    "expired_http_statuses": [401, 403],
+    "expired_body_substrings": [],
+    "detect_html_on_json": true,
+    "challenged_http_statuses": [202, 429],
+    "upgrade_required_statuses": [426]
+  },
+  "failover": {
+    "trigger_statuses": [],
+    "trigger_body_substrings": [],
+    "retry_origins": []
+  },
+  "webview_rules": {
+    "block_subresource_types": ["image", "font", "video", "audio"],
+    "block_url_patterns": [],
+    "allow_navigation_schemes": ["https", "upi", "tez", "gpay", "phonepe", "paytmmp", "credpay", "bhim"],
+    "block_navigation_schemes": ["intent", "android-app"]
+  },
+  "deep_links": {
+    "android_packages": ["com.grofers.customerapp"],
+    "ios_url_schemes": ["blinkit://"],
+    "checkout_candidates": ["https://blinkit.com/cart"],
+    "app_home_url": "https://blinkit.com/",
+    "store_listing_ids": { "android": "com.grofers.customerapp", "ios": "960335206" },
+    "fallback_web_url": "https://blinkit.com/cart"
+  }
+}
