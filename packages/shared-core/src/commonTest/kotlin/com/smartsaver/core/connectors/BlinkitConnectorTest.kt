@@ -1,0 +1,441 @@
+package com.smartsaver.core.connectors
+
+import com.smartsaver.core.http.CookieBridge
+import com.smartsaver.core.http.ProviderHttpClient
+import com.smartsaver.core.model.AddressSyncMode
+import com.smartsaver.core.model.AppHandoffSupport
+import com.smartsaver.core.model.AuthSignals
+import com.smartsaver.core.model.CartTransferMode
+import com.smartsaver.core.model.DeepLinks
+import com.smartsaver.core.model.FeeSlabs
+import com.smartsaver.core.model.KnobSpec
+import com.smartsaver.core.model.MatchType
+import com.smartsaver.core.model.PlatformId
+import com.smartsaver.core.model.PreExistingCartPolicy
+import com.smartsaver.core.model.ProviderCapabilities
+import com.smartsaver.core.model.ProviderCartHandle
+import com.smartsaver.core.model.ProviderConfig
+import com.smartsaver.core.model.QuoteFreshness
+import com.smartsaver.core.model.QuoteStatus
+import com.smartsaver.core.model.RateLimits
+import com.smartsaver.core.model.WarmMode
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import io.ktor.client.engine.mock.toByteArray
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.headersOf
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class BlinkitConnectorTest {
+    private val pin = DeliveryPin(
+        addressId = "addr-1",
+        label = "Home",
+        lat = 12.9716,
+        lng = 77.5946,
+        pincode = "560001",
+        city = "Bengaluru",
+    )
+
+    private fun blinkitConfig(): ProviderConfig = ProviderConfig(
+        schemaVersion = 1,
+        platformId = PlatformId.BLINKIT,
+        publishSeq = 1L,
+        minClientVersion = "1.0.0",
+        enabled = true,
+        allowedOrigins = listOf("https://blinkit.com"),
+        capabilities = ProviderCapabilities(
+            guestSearch = true,
+            warmMode = WarmMode.NONE,
+            addressSyncMode = AddressSyncMode.HEADER,
+            cartTransferMode = CartTransferMode.SHARE_CART_DEEPLINK,
+            appHandoffSupport = AppHandoffSupport.DIRECT_CART,
+            appHandoffNote = "Opens Blinkit directly with your synced cart.",
+            supportsOrderHistory = true,
+        ),
+        feeSlabs = FeeSlabs(
+            minOrderPaise = 9900L,
+            freeDeliveryThresholdPaise = 19900L,
+            baseDeliveryFeePaise = 2500L,
+            smallCartThresholdPaise = 9900L,
+            smallCartFeePaise = 2000L,
+            handlingFeePaise = 900L,
+        ),
+        knobs = mapOf(
+            "searchPages" to KnobSpec(value = JsonPrimitive(2), type = "int", min = 1, max = 6),
+            "searchPageSize" to KnobSpec(value = JsonPrimitive(12), type = "int", min = 1, max = 48),
+            "searchResultLimit" to KnobSpec(value = JsonPrimitive(40), type = "int", min = 1, max = 200),
+        ),
+        rateLimits = RateLimits(
+            maxConcurrentRequests = 2,
+            searchCooldownMs = 60_000L,
+            challengeCooldownMs = 600_000L,
+        ),
+        authSignals = AuthSignals(
+            expiredHttpStatuses = listOf(401, 403),
+            detectHtmlOnJson = true,
+            challengedHttpStatuses = listOf(202, 429),
+            upgradeRequiredStatuses = listOf(426),
+        ),
+        deepLinks = DeepLinks(
+            androidPackages = listOf("com.grofers.customerapp"),
+            fallbackWebUrl = "https://blinkit.com/cart",
+        ),
+    )
+
+    private class FakeCookieBridge(var cookieHeader: String? = null) : CookieBridge {
+        override suspend fun getCookieHeader(url: String): String? = cookieHeader
+        override suspend fun persistSetCookies(url: String, setCookieHeaders: List<String>) {}
+        override suspend fun snapshot(origin: String): String = cookieHeader.orEmpty()
+    }
+
+    private fun jsonHeaders() = headersOf(HttpHeaders.ContentType, "application/json")
+
+    @Test
+    fun checkServiceabilityAndEtaParsesMetadataAndHeaders() = runTest {
+        var sawEtaLat: String? = null
+        var sawEtaLon: String? = null
+        val engine = MockEngine { request ->
+            when (request.url.encodedPath) {
+                "/location/info" -> {
+                    assertEquals("12.9716", request.url.parameters["lat"])
+                    assertEquals("77.5946", request.url.parameters["lon"])
+                    respond(
+                        content = """{"is_serviceable":true,"merchant_id":"m-101"}""",
+                        status = HttpStatusCode.OK,
+                        headers = jsonHeaders(),
+                    )
+                }
+
+                "/v1/consumerweb/eta" -> {
+                    sawEtaLat = request.headers["lat"]
+                    sawEtaLon = request.headers["lon"]
+                    respond(
+                        content = """{"eta_in_minutes":11,"status_code":200}""",
+                        status = HttpStatusCode.OK,
+                        headers = jsonHeaders(),
+                    )
+                }
+
+                else -> error("Unexpected path: ${request.url.encodedPath}")
+            }
+        }
+
+        val bridge = FakeCookieBridge()
+        val client = ProviderHttpClient(blinkitConfig(), HttpClient(engine), bridge)
+        val connector = BlinkitConnector(client, bridge)
+
+        val ctx = connector.checkServiceabilityAndEta(pin)
+        assertEquals(PlatformId.BLINKIT, ctx.platformId)
+        assertTrue(ctx.isServiceable)
+        assertEquals(11, ctx.etaMinutes)
+        assertEquals("m-101", ctx.darkStoreId)
+        assertEquals(9900L, ctx.minOrderPaise)
+        assertEquals("12.9716", sawEtaLat)
+        assertEquals("77.5946", sawEtaLon)
+    }
+
+    @Test
+    fun guestSearchParsesSimpleHandlesAndIntegerPaise() = runTest {
+        var requests = 0
+        val engine = MockEngine { request ->
+            requests += 1
+            assertEquals("12.9716", request.headers["lat"])
+            assertEquals("77.5946", request.headers["lon"])
+            assertNull(request.headers["access_token"])
+            if (requests == 1) {
+                respond(content = SEARCH_FIXTURE, status = HttpStatusCode.OK, headers = jsonHeaders())
+            } else {
+                respond(content = """{"is_success":true,"response":{"snippets":[]}}""", status = HttpStatusCode.OK, headers = jsonHeaders())
+            }
+        }
+
+        val bridge = FakeCookieBridge()
+        val client = ProviderHttpClient(blinkitConfig(), HttpClient(engine), bridge)
+        val connector = BlinkitConnector(client, bridge)
+        val ctx = StoreContext(platformId = PlatformId.BLINKIT, addressId = pin.addressId)
+
+        val offers = connector.search("milk", ctx, pin)
+        assertEquals(2, offers.size)
+
+        val tonedMilk = offers[0]
+        assertEquals(PlatformId.BLINKIT, tonedMilk.platformId)
+        assertEquals("400101", tonedMilk.catalogId)
+        assertEquals("Amul Taaza Toned Milk", tonedMilk.title)
+        assertEquals("Amul", tonedMilk.brand)
+        assertEquals("500 ml", tonedMilk.packText)
+        assertEquals(2750L, tonedMilk.pricePaise)
+        assertEquals(2800L, tonedMilk.mrpPaise)
+        assertTrue(tonedMilk.inStock)
+        assertEquals(ProviderCartHandle.Simple("400101"), tonedMilk.cartHandle)
+        assertEquals("https://cdn.example/milk-500.png", tonedMilk.imageUrl)
+
+        val oosMilk = offers[1]
+        assertEquals("400102", oosMilk.catalogId)
+        assertFalse(oosMilk.inStock)
+        assertEquals(5400L, oosMilk.pricePaise)
+        assertEquals(ProviderCartHandle.Simple("400102"), oosMilk.cartHandle)
+    }
+
+    @Test
+    fun fetchLiveBillParsesAllChargesAndFreeDeliveryGap() = runTest {
+        val engine = MockEngine { request ->
+            assertEquals("/v5/carts", request.url.encodedPath)
+            assertEquals("tok-1", request.headers["access_token"])
+            assertEquals("key-1", request.headers["auth_key"])
+            respond(content = BILL_FIXTURE, status = HttpStatusCode.OK, headers = jsonHeaders())
+        }
+
+        val bridge = FakeCookieBridge(cookieHeader = "gr_1_deviceId=dev-42")
+        val client = ProviderHttpClient(blinkitConfig(), HttpClient(engine), bridge)
+        val connector = BlinkitConnector(
+            httpClient = client,
+            cookieBridge = bridge,
+            tokenProvider = { BlinkitSessionTokens(accessToken = "tok-1", authKey = "key-1") },
+        )
+
+        val items = listOf(
+            DesiredCartItem(
+                catalogId = "400101",
+                title = "Amul Taaza Toned Milk",
+                quantity = 2,
+                unitPricePaise = 2750L,
+                mrpPaise = 2800L,
+                cartHandle = ProviderCartHandle.Simple("400101"),
+            ),
+            DesiredCartItem(
+                catalogId = "400102",
+                title = "Fresh Curd",
+                quantity = 1,
+                unitPricePaise = 4000L,
+                mrpPaise = 4500L,
+                cartHandle = ProviderCartHandle.Simple("400102"),
+            ),
+        )
+        val ctx = StoreContext(platformId = PlatformId.BLINKIT, addressId = pin.addressId, etaMinutes = 12)
+        val quote = connector.fetchLiveBill(items, AccountPreferences(isSignedIn = true), ctx, pin)
+
+        assertNotNull(quote)
+        assertEquals(QuoteStatus.PARTIAL_OOS, quote.status)
+        assertEquals(QuoteFreshness.LIVE_CART_BILL, quote.quoteFreshness)
+        assertEquals(9500L, quote.itemSubtotalPaise)
+        assertEquals(10100L, quote.mrpTotalPaise)
+        assertEquals(1, quote.missingItemsCount)
+        assertEquals(MatchType.EXACT, quote.lineItems[0].matchType)
+        assertEquals(MatchType.OOS, quote.lineItems[1].matchType)
+        assertEquals(2500L, quote.fees.deliveryPaise)
+        assertEquals(900L, quote.fees.handlingPaise)
+        assertEquals(2000L, quote.fees.smallCartPaise)
+        assertEquals(1000L, quote.fees.surgePaise)
+        assertEquals(500L, quote.fees.slotPaise)
+        assertEquals(270L, quote.fees.taxOnChargesPaise)
+        assertEquals(30L, quote.fees.otherPaise)
+        assertEquals(19900L, quote.freeDeliveryThresholdPaise)
+        assertEquals(10400L, quote.amountToFreeDeliveryPaise)
+        assertEquals(16700L, quote.netPayablePaise)
+        assertEquals(12, quote.etaMinutes)
+        assertEquals(AppHandoffSupport.DIRECT_CART, quote.checkout.appHandoffSupport)
+    }
+
+    @Test
+    fun fetchLiveBillRefreshesTokensOnceOn401() = runTest {
+        var billCalls = 0
+        var refreshCalls = 0
+        val observedTokens = mutableListOf<String?>()
+
+        val engine = MockEngine { request ->
+            billCalls += 1
+            observedTokens.add(request.headers["access_token"])
+            if (billCalls == 1) {
+                respond("""{"error":"unauthorized"}""", HttpStatusCode.Unauthorized, jsonHeaders())
+            } else {
+                respond(BILL_FIXTURE, HttpStatusCode.OK, jsonHeaders())
+            }
+        }
+
+        val bridge = FakeCookieBridge()
+        val client = ProviderHttpClient(blinkitConfig(), HttpClient(engine), bridge)
+        val connector = BlinkitConnector(
+            httpClient = client,
+            cookieBridge = bridge,
+            tokenProvider = { BlinkitSessionTokens("expired-tok", "expired-key") },
+            tokenRefresher = {
+                refreshCalls += 1
+                BlinkitSessionTokens("fresh-tok", "fresh-key")
+            },
+        )
+
+        val item = DesiredCartItem(
+            catalogId = "400101",
+            title = "Milk",
+            quantity = 1,
+            unitPricePaise = 2750L,
+            mrpPaise = 2800L,
+            cartHandle = ProviderCartHandle.Simple("400101"),
+        )
+        val quote = connector.fetchLiveBill(
+            listOf(item),
+            AccountPreferences(isSignedIn = true),
+            StoreContext(PlatformId.BLINKIT, pin.addressId),
+            pin,
+        )
+
+        assertNotNull(quote)
+        assertEquals(1, refreshCalls)
+        assertEquals(2, billCalls)
+        assertEquals(listOf<String?>("expired-tok", "fresh-tok"), observedTokens)
+        assertEquals(QuoteFreshness.LIVE_CART_BILL, quote.quoteFreshness)
+    }
+
+    @Test
+    fun syncCheckoutCartBuildsPreloadAndShareDeeplink() = runTest {
+        var sentDeviceId: String? = null
+        var sentBody = ""
+        val engine = MockEngine { request ->
+            assertEquals("/v1/assist/cart/share", request.url.encodedPath)
+            sentDeviceId = request.headers["device_id"]
+            sentBody = request.body.toByteArray().decodeToString()
+            respond(SHARE_CART_FIXTURE, HttpStatusCode.OK, jsonHeaders())
+        }
+
+        val bridge = FakeCookieBridge(cookieHeader = "gr_1_deviceId=device-abc; other=1")
+        val client = ProviderHttpClient(blinkitConfig(), HttpClient(engine), bridge)
+        val connector = BlinkitConnector(client, bridge)
+        val ctx = StoreContext(PlatformId.BLINKIT, pin.addressId)
+
+        val item = DesiredCartItem(
+            catalogId = "400101",
+            title = "Amul Taaza Toned Milk",
+            quantity = 2,
+            unitPricePaise = 2750L,
+            mrpPaise = 2800L,
+            cartHandle = ProviderCartHandle.Simple("400101"),
+        )
+
+        val emptyResult = connector.syncCheckoutCart(emptyList(), PreExistingCartPolicy.UNTOUCHED, null, ctx, pin)
+        assertFalse(emptyResult.synced)
+        assertNotNull(emptyResult.errorMessage)
+
+        val syncResult = connector.syncCheckoutCart(listOf(item), PreExistingCartPolicy.REPLACED, null, ctx, pin)
+        assertTrue(syncResult.synced)
+        assertEquals("device-abc", sentDeviceId)
+        assertTrue(sentBody.contains("400101"))
+        assertEquals("https://blinkit.com/sc/shared-123", syncResult.shareCartUrl)
+        val preloadJson = syncResult.localStoragePayload[BlinkitConnector.LOCAL_STORAGE_CART_KEY]
+        assertNotNull(preloadJson)
+        val preloadItems = Json.parseToJsonElement(preloadJson).jsonObject["items"]!!.jsonArray
+        assertEquals("400101", preloadItems[0].jsonObject["product_id"]!!.jsonPrimitive.content)
+
+        val handoff = connector.buildCheckoutHandoff(syncResult, ctx)
+        assertEquals(PlatformId.BLINKIT, handoff.platformId)
+        assertEquals(AppHandoffSupport.DIRECT_CART, handoff.appHandoffSupport)
+        assertEquals("https://blinkit.com/sc/shared-123", handoff.shareCartDeeplink)
+        assertEquals("https://blinkit.com/cart", handoff.checkoutUrl)
+    }
+
+    @Test
+    fun signOutIncrementsSessionGenerationAndInvokesCallback() = runTest {
+        var signedOut = false
+        val bridge = FakeCookieBridge()
+        val client = ProviderHttpClient(blinkitConfig(), HttpClient(MockEngine { respond("{}") }), bridge)
+        val connector = BlinkitConnector(client, bridge, onSignOutCallback = { signedOut = true })
+
+        val before = client.sessionGeneration
+        connector.signOut()
+        assertEquals(before + 1L, client.sessionGeneration)
+        assertTrue(signedOut)
+    }
+
+    companion object {
+        private val SEARCH_FIXTURE = """
+            {
+              "is_success": true,
+              "response": {
+                "snippets": [
+                  {
+                    "data": {
+                      "variant_list": [
+                        {
+                          "product_id": "400101",
+                          "title": { "text": "Amul Taaza Toned Milk" },
+                          "brand_name": "Amul",
+                          "variant": "500 ml",
+                          "normal_price": 27.5,
+                          "mrp": 28,
+                          "inventory": 6,
+                          "is_sold_out": false,
+                          "product_state": "available",
+                          "media_container": {
+                            "items": [
+                              { "image": { "url": "https://cdn.example/milk-500.png" } }
+                            ]
+                          }
+                        },
+                        {
+                          "product_id": "400102",
+                          "title": { "text": "Amul Gold Full Cream Milk" },
+                          "brand_name": { "text": "Amul" },
+                          "variant": "1 L",
+                          "normal_price": 54,
+                          "mrp": 54,
+                          "inventory": 0,
+                          "is_sold_out": true,
+                          "product_state": "out_of_stock"
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+        """.trimIndent()
+
+        private val BILL_FIXTURE = """
+            {
+              "cart_data": {
+                "bill_details": {
+                  "item_total": 95,
+                  "delivery_charge": 25,
+                  "additional_charge": 9,
+                  "small_cart_charge": 20,
+                  "surge_charge_v2": 10,
+                  "slot_charge": 5,
+                  "total_tax_on_charges": 2.7,
+                  "round_off_amount": 0.3,
+                  "free_delivery_mov": 199,
+                  "payable_amount": 167,
+                  "bill_total": 167
+                }
+              },
+              "shipments": [
+                {
+                  "items": [
+                    { "product_id": "400102", "unavailable_quantity": 1 }
+                  ]
+                }
+              ]
+            }
+        """.trimIndent()
+
+        private val SHARE_CART_FIXTURE = """
+            {
+              "data": {
+                "shared_cart_id": "shared-123",
+                "deferred_deeplink": "https://blinkit.com/sc/shared-123"
+              }
+            }
+        """.trimIndent()
+    }
+}

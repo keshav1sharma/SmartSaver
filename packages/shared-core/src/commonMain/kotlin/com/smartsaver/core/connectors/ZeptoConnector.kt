@@ -1,0 +1,708 @@
+package com.smartsaver.core.connectors
+
+import com.smartsaver.core.http.CookieBridge
+import com.smartsaver.core.http.ProviderHttpClient
+import com.smartsaver.core.http.ProviderHttpException
+import com.smartsaver.core.model.AppHandoffSupport
+import com.smartsaver.core.model.CartCheckoutInfo
+import com.smartsaver.core.model.CartFees
+import com.smartsaver.core.model.CartLineItem
+import com.smartsaver.core.model.CartQuote
+import com.smartsaver.core.model.MatchType
+import com.smartsaver.core.model.PlatformId
+import com.smartsaver.core.model.PreExistingCartPolicy
+import com.smartsaver.core.model.ProviderCartHandle
+import com.smartsaver.core.model.ProviderConfig
+import com.smartsaver.core.model.QuoteFreshness
+import com.smartsaver.core.model.QuoteStatus
+import com.smartsaver.core.model.ShadowCartLedger
+import com.smartsaver.core.model.WarmMode
+import com.smartsaver.core.session.ProviderSessionGate
+import kotlinx.datetime.Clock
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.put
+import kotlin.random.Random
+
+class ZeptoConnector(
+    private val httpClient: ProviderHttpClient,
+    private val cookieBridge: CookieBridge,
+    private val sessionGate: ProviderSessionGate,
+    private val json: Json = Json { ignoreUnknownKeys = true },
+    private val deviceIdFallback: String = "smartsaver-device",
+    private val sessionIdFallback: String = "smartsaver-session",
+    private val requestIdProvider: () -> String = { "req-${Random.nextLong(100_000L, 999_999L)}" },
+    private val nowMs: () -> Long = { Clock.System.now().toEpochMilliseconds() },
+    private val onSignOutCallback: (suspend () -> Unit)? = null,
+) : StoreConnector {
+    override val platformId: PlatformId = PlatformId.ZEPTO
+
+    private var throttleUntilMs: Long = 0L
+
+    override suspend fun checkServiceabilityAndEta(pin: DeliveryPin): StoreContext =
+        sessionGate.execute(
+            platformId = PlatformId.ZEPTO,
+            warmMode = WarmMode.HIDDEN_WEBVIEW,
+            origin = WEB_ORIGIN,
+        ) {
+            val sessionHeaders = buildSessionHeaders()
+            val serviceabilityUrl =
+                "$BFF_BASE_URL/serviceability-service/api/v1/serviceability?lat=${pin.lat}&long=${pin.lng}"
+            val serviceabilityResp = httpClient.get(
+                url = serviceabilityUrl,
+                headersProvider = { cfg -> baseHeaders(cfg) + sessionHeaders },
+            )
+
+            val serviceabilityObj = parseJsonObject(serviceabilityResp.body)
+            val stores = serviceabilityObj["data"]?.asObjectOrNull()?.get("stores")?.asArrayOrNull().orEmpty()
+            val storeIds = stores.mapNotNull { it.asObjectOrNull()?.get("storeId")?.jsonPrimitive?.contentOrNull }
+            val primaryStore = stores.firstOrNull()?.asObjectOrNull()
+            val primaryStoreId = storeIds.firstOrNull()
+            val storeIdsHeader = storeIds.joinToString(",")
+            val minOrderPaise = primaryStore?.get("cost")?.jsonPrimitive?.longOrNull
+                ?: primaryStore?.get("minOrderAmount")?.jsonPrimitive?.longOrNull
+                ?: httpClient.currentConfig.feeSlabs.minOrderPaise
+
+            val pageUrl = "$BFF_BASE_URL/lms/api/v2/get_page" +
+                "?latitude=${pin.lat}&longitude=${pin.lng}" +
+                "&page_type=HOME&version=v2&show_new_eta_banner=true&page_size=4&enforce_platform_type=WEB"
+            val pageResp = httpClient.get(
+                url = pageUrl,
+                headersProvider = { cfg ->
+                    buildMap {
+                        putAll(baseHeaders(cfg))
+                        putAll(sessionHeaders)
+                        put("compatible_components", COMPATIBLE_COMPONENTS)
+                        if (primaryStoreId != null) {
+                            put("storeId", primaryStoreId)
+                            put("store_id", primaryStoreId)
+                        }
+                        if (storeIdsHeader.isNotEmpty()) {
+                            put("store_ids", storeIdsHeader)
+                        }
+                    }
+                },
+            )
+            val pageObj = parseJsonObject(pageResp.body)
+            val view = pageObj["storeServiceableInfo"]?.asObjectOrNull()
+                ?.get("storeServiceabilityView")?.asObjectOrNull()
+
+            val etaMinutes = view?.get("eta")?.jsonPrimitive?.intOrNull
+                ?: parseEtaMinutes(view?.get("eta")?.jsonPrimitive?.contentOrNull)
+            val isServiceable = stores.isNotEmpty() &&
+                (view?.get("isServiceable")?.jsonPrimitive?.booleanOrNull ?: true)
+
+            persistLocationCookies(pin, primaryStoreId, storeIds, view)
+
+            val metadata = buildMap {
+                if (storeIdsHeader.isNotEmpty()) put("store_ids", storeIdsHeader)
+                view?.get("storeConstruct")?.jsonPrimitive?.contentOrNull?.let { put("store_construct", it) }
+                view?.get("deliverableSubtype")?.jsonPrimitive?.contentOrNull?.let { put("deliverable_subtype", it) }
+            }
+
+            StoreContext(
+                platformId = PlatformId.ZEPTO,
+                addressId = pin.addressId,
+                darkStoreId = primaryStoreId,
+                isServiceable = isServiceable,
+                etaMinutes = etaMinutes,
+                minOrderPaise = minOrderPaise,
+                providerMetadata = metadata,
+            )
+        }
+
+    override suspend fun search(query: String, context: StoreContext, pin: DeliveryPin): List<StoreOffer> {
+        val trimmedQuery = query.trim()
+        if (trimmedQuery.isEmpty()) return emptyList()
+        if (isThrottled()) return emptyList()
+
+        return sessionGate.execute(
+            platformId = PlatformId.ZEPTO,
+            warmMode = WarmMode.HIDDEN_WEBVIEW,
+            origin = WEB_ORIGIN,
+        ) {
+            val maxPages = readIntKnob("searchPageCount", DEFAULT_SEARCH_PAGE_COUNT)
+            val cookieHeader = cookieBridge.getCookieHeader(WEB_ORIGIN)
+            val storeIdsHeader = context.providerMetadata["store_ids"]
+                ?: extractStoreIdsFromCookie(cookieHeader)
+                ?: context.darkStoreId.orEmpty()
+            val primaryStoreId = context.darkStoreId
+                ?: storeIdsHeader.split(',').firstOrNull()?.takeIf { it.isNotBlank() }
+                .orEmpty()
+
+            val sessionHeaders = buildSessionHeaders(cookieHeader)
+            val offers = mutableListOf<StoreOffer>()
+            val seenIds = mutableSetOf<String>()
+
+            for (page in 0 until maxPages) {
+                val requestBody = json.encodeToString(
+                    JsonObject.serializer(),
+                    buildJsonObject {
+                        put("query", trimmedQuery)
+                        put("pageNumber", page)
+                        put("mode", "SHOW_ALL_RESULTS")
+                        put("intentId", "")
+                        put("userSessionId", "")
+                    },
+                )
+
+                val response = try {
+                    httpClient.post(
+                        url = "$BFF_BASE_URL/user-search-service/api/v3/search",
+                        body = requestBody,
+                        headersProvider = { cfg ->
+                            buildMap {
+                                putAll(baseHeaders(cfg))
+                                putAll(sessionHeaders)
+                                put("Content-Type", "application/json")
+                                put("X-WITHOUT-BEARER", "true")
+                                put("compatible_components", COMPATIBLE_COMPONENTS)
+                                if (primaryStoreId.isNotEmpty()) put("storeId", primaryStoreId)
+                                if (storeIdsHeader.isNotEmpty()) put("store_ids", storeIdsHeader)
+                            }
+                        },
+                    )
+                } catch (e: ProviderHttpException.ChallengeRequired) {
+                    if (e.statusCode == 299 || e.statusCode == 429) {
+                        throttleUntilMs = nowMs() + httpClient.currentConfig.rateLimits.searchCooldownMs
+                    }
+                    break
+                }
+
+                val pageOffers = parseSearchOffers(response.body, primaryStoreId)
+                if (pageOffers.isEmpty()) break
+
+                for (offer in pageOffers) {
+                    if (seenIds.add(offer.catalogId)) {
+                        offers.add(offer)
+                    }
+                }
+            }
+
+            offers
+        }
+    }
+
+    override suspend fun fetchLiveBill(
+        items: List<DesiredCartItem>,
+        account: AccountPreferences,
+        context: StoreContext,
+        pin: DeliveryPin,
+    ): CartQuote? {
+        if (items.isEmpty()) return null
+        if (isThrottled()) return errorQuote(QuoteStatus.UNAVAILABLE, context.etaMinutes)
+
+        return sessionGate.execute(
+            platformId = PlatformId.ZEPTO,
+            warmMode = WarmMode.HIDDEN_WEBVIEW,
+            origin = WEB_ORIGIN,
+        ) {
+            val isPass = !account.manualMembershipTier.isNullOrBlank()
+            val useZeptoCash = account.includeWalletCredit
+            val maxAttempts = readIntKnob("billingMaxAttempts", DEFAULT_BILLING_MAX_ATTEMPTS)
+            val cookieHeader = cookieBridge.getCookieHeader(WEB_ORIGIN)
+            val storeIdsHeader = context.providerMetadata["store_ids"]
+                ?: extractStoreIdsFromCookie(cookieHeader)
+                ?: context.darkStoreId.orEmpty()
+            val primaryStoreId = context.darkStoreId
+                ?: storeIdsHeader.split(',').firstOrNull()?.takeIf { it.isNotBlank() }
+                .orEmpty()
+
+            val sessionHeaders = buildSessionHeaders(cookieHeader)
+            val body = buildCartBillRequestBody(items, pin, useZeptoCash)
+            var lastBody: String? = null
+
+            for (attempt in 1..maxAttempts) {
+                val response = try {
+                    httpClient.post(
+                        url = "$BFF_BASE_URL/cfs/api/v1/cart/create",
+                        body = body,
+                        headersProvider = { cfg ->
+                            buildMap {
+                                putAll(baseHeaders(cfg))
+                                putAll(sessionHeaders)
+                                put("Content-Type", "application/json")
+                                put("compatible_components", COMPATIBLE_COMPONENTS)
+                                put("isPass", isPass.toString())
+                                if (primaryStoreId.isNotEmpty()) put("storeId", primaryStoreId)
+                                if (storeIdsHeader.isNotEmpty()) put("store_ids", storeIdsHeader)
+                            }
+                        },
+                    )
+                } catch (_: ProviderHttpException.SessionExpired) {
+                    return@execute errorQuote(QuoteStatus.EXPIRED_SESSION, context.etaMinutes)
+                } catch (e: ProviderHttpException.ChallengeRequired) {
+                    if (e.statusCode == 299 || e.statusCode == 429) {
+                        throttleUntilMs = nowMs() + httpClient.currentConfig.rateLimits.searchCooldownMs
+                    }
+                    return@execute errorQuote(QuoteStatus.UNAVAILABLE, context.etaMinutes)
+                }
+
+                lastBody = response.body
+                val parsed = parseJsonObject(response.body)
+                if (parsed["fees"] is JsonArray) {
+                    return@execute parseLiveBill(parsed, items, isPass, context.etaMinutes)
+                }
+            }
+
+            if (lastBody != null) {
+                parseLiveBill(parseJsonObject(lastBody), items, isPass, context.etaMinutes)
+            } else {
+                errorQuote(QuoteStatus.ERROR, context.etaMinutes)
+            }
+        }
+    }
+
+    override suspend fun syncCheckoutCart(
+        items: List<DesiredCartItem>,
+        policy: PreExistingCartPolicy,
+        ledger: ShadowCartLedger?,
+        context: StoreContext,
+        pin: DeliveryPin,
+    ): CheckoutSyncResult {
+        if (items.isEmpty()) {
+            return CheckoutSyncResult(
+                synced = false,
+                appliedPolicy = policy,
+                errorMessage = "Cannot sync an empty cart",
+            )
+        }
+
+        val localStoragePayload = mapOf(
+            LOCAL_STORAGE_CART_KEY to buildLocalStorageCartJson(items, context.darkStoreId),
+        )
+
+        return CheckoutSyncResult(
+            synced = true,
+            appliedPolicy = policy,
+            shareCartUrl = null,
+            localStoragePayload = localStoragePayload,
+            requiresIndexedDbClear = false,
+            updatedLedger = ledger,
+        )
+    }
+
+    override fun buildCheckoutHandoff(
+        syncResult: CheckoutSyncResult,
+        context: StoreContext,
+    ): CheckoutHandoffDescriptor {
+        val config = httpClient.currentConfig
+        val checkoutUrl = config.deepLinks.fallbackWebUrl ?: DEFAULT_CHECKOUT_URL
+        return CheckoutHandoffDescriptor(
+            platformId = PlatformId.ZEPTO,
+            checkoutUrl = checkoutUrl,
+            appHandoffSupport = AppHandoffSupport.UNSUPPORTED,
+            appHandoffNote = config.capabilities.appHandoffNote,
+            shareCartDeeplink = null,
+            localStoragePreload = syncResult.localStoragePayload,
+            clearIndexedDbBeforeLoad = false,
+        )
+    }
+
+    override suspend fun signOut() {
+        throttleUntilMs = 0L
+        httpClient.incrementSessionGeneration()
+        sessionGate.markEvicted(PlatformId.ZEPTO)
+        onSignOutCallback?.invoke()
+    }
+
+    private fun isThrottled(): Boolean = nowMs() < throttleUntilMs
+
+    private fun baseHeaders(config: ProviderConfig = httpClient.currentConfig): Map<String, String> {
+        val appVersion = readStringKnob(config, "appVersion", MIN_APP_VERSION)
+        return mapOf(
+            "Origin" to WEB_ORIGIN,
+            "Referer" to "$WEB_ORIGIN/",
+            "Accept" to "application/json, text/plain, */*",
+            "appVersion" to appVersion,
+            "app_version" to appVersion,
+            "source" to "DIRECT",
+            "platform" to "WEB",
+            "tenant" to "ZEPTO",
+            "marketplace_type" to "SUPER_SAVER",
+            "auth_from_cookie" to "true",
+            "auth_revamp_flow" to "v2",
+            "app_sub_platform" to "WEB",
+        )
+    }
+
+    private suspend fun buildSessionHeaders(existingCookieHeader: String? = null): Map<String, String> {
+        val cookieHeader = existingCookieHeader ?: cookieBridge.getCookieHeader(WEB_ORIGIN)
+        val deviceId = extractCookieValue(cookieHeader, "device_id") ?: deviceIdFallback
+        val sessionId = extractCookieValue(cookieHeader, "session_id") ?: sessionIdFallback
+        val requestId = requestIdProvider()
+        val xsrfToken = extractCookieValue(cookieHeader, "XSRF-TOKEN")
+
+        return buildMap {
+            put("deviceId", deviceId)
+            put("device_id", deviceId)
+            put("sessionId", sessionId)
+            put("session_id", sessionId)
+            put("requestId", requestId)
+            put("request_id", requestId)
+            if (!xsrfToken.isNullOrBlank()) {
+                put("request-signature", xsrfToken)
+                put("x-xsrf-token", xsrfToken)
+            }
+        }
+    }
+
+    private suspend fun persistLocationCookies(
+        pin: DeliveryPin,
+        primaryStoreId: String?,
+        storeIds: List<String>,
+        view: JsonObject?,
+    ) {
+        val ssiJson = json.encodeToString(
+            JsonObject.serializer(),
+            buildJsonObject {
+                primaryStoreId?.let { put("storeId", it) }
+                put("storeIds", buildJsonArray { storeIds.forEach { add(JsonPrimitive(it)) } })
+                view?.get("storeConstruct")?.jsonPrimitive?.contentOrNull?.let { put("storeConstruct", it) }
+                view?.get("deliverableSubtype")?.jsonPrimitive?.contentOrNull?.let { put("deliverableSubtype", it) }
+            },
+        )
+        val serviceabilityJson = json.encodeToString(
+            JsonObject.serializer(),
+            buildJsonObject {
+                put("lat", pin.lat)
+                put("lng", pin.lng)
+                primaryStoreId?.let { put("storeId", it) }
+                put("storeIds", storeIds.joinToString(","))
+            },
+        )
+        cookieBridge.persistSetCookies(
+            WEB_ORIGIN,
+            listOf(
+                "ssi=$ssiJson; Path=/; Secure",
+                "serviceability=$serviceabilityJson; Path=/; Secure",
+            ),
+        )
+    }
+
+    private fun extractStoreIdsFromCookie(cookieHeader: String?): String? {
+        val raw = extractCookieValue(cookieHeader, "ssi")
+            ?: extractCookieValue(cookieHeader, "serviceability")
+            ?: return null
+        val obj = parseJsonObject(raw)
+        val arrayIds = obj["storeIds"]?.asArrayOrNull()
+            ?.mapNotNull { it.jsonPrimitive.contentOrNull }
+            ?.joinToString(",")
+        if (!arrayIds.isNullOrBlank()) return arrayIds
+        return obj["storeIds"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+            ?: obj["storeId"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+    }
+
+    private fun parseSearchOffers(responseBody: String, defaultStoreId: String): List<StoreOffer> {
+        val root = parseJsonObject(responseBody)
+        val layout = root["layout"]?.asArrayOrNull() ?: return emptyList()
+        val offers = mutableListOf<StoreOffer>()
+
+        for (entry in layout) {
+            val items = entry.asObjectOrNull()
+                ?.get("data")?.asObjectOrNull()
+                ?.get("resolver")?.asObjectOrNull()
+                ?.get("items")?.asArrayOrNull()
+                ?: continue
+
+            for (item in items) {
+                val productResponse = item.asObjectOrNull()?.get("productResponse")?.asObjectOrNull()
+                    ?: continue
+                val variant = productResponse["productVariant"]?.asObjectOrNull()
+                val variantId = variant?.get("id")?.jsonPrimitive?.contentOrNull
+                    ?: productResponse["productVariantId"]?.jsonPrimitive?.contentOrNull
+                    ?: continue
+                val storeProductId = productResponse["id"]?.jsonPrimitive?.contentOrNull
+                    ?: productResponse["storeProductId"]?.jsonPrimitive?.contentOrNull
+                    ?: variantId
+                val storeId = productResponse["storeId"]?.jsonPrimitive?.contentOrNull
+                    ?: defaultStoreId
+
+                val title = productResponse["name"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                if (title.isEmpty()) continue
+
+                val pricePaise = productResponse["discountedSellingPrice"]?.jsonPrimitive?.longOrNull
+                    ?: productResponse["sellingPrice"]?.jsonPrimitive?.longOrNull
+                    ?: productResponse["mrp"]?.jsonPrimitive?.longOrNull
+                    ?: continue
+                val mrpPaise = productResponse["mrp"]?.jsonPrimitive?.longOrNull ?: pricePaise
+                val availableQuantity = productResponse["availableQuantity"]?.jsonPrimitive?.intOrNull
+                val outOfStock = productResponse["outOfStock"]?.jsonPrimitive?.booleanOrNull == true
+                val inStock = !outOfStock && (availableQuantity == null || availableQuantity > 0)
+
+                val imageUrl = variant?.get("images")?.asArrayOrNull()
+                    ?.firstOrNull()?.asObjectOrNull()
+                    ?.get("path")?.jsonPrimitive?.contentOrNull
+                    ?: productResponse["imageUrl"]?.jsonPrimitive?.contentOrNull
+
+                offers.add(
+                    StoreOffer(
+                        platformId = PlatformId.ZEPTO,
+                        catalogId = variantId,
+                        title = title,
+                        brand = productResponse["brand"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() },
+                        packText = productResponse["formattedPacksize"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                        pricePaise = pricePaise,
+                        mrpPaise = mrpPaise,
+                        inStock = inStock,
+                        imageUrl = imageUrl,
+                        cartHandle = ProviderCartHandle.Zepto(
+                            productVariantId = variantId,
+                            storeProductId = storeProductId,
+                            storeId = storeId,
+                        ),
+                    ),
+                )
+            }
+        }
+
+        return offers
+    }
+
+    private fun buildCartBillRequestBody(
+        items: List<DesiredCartItem>,
+        pin: DeliveryPin,
+        useZeptoCash: Boolean,
+    ): String {
+        val payload = buildJsonObject {
+            put("cartId", "")
+            put("latitude", pin.lat)
+            put("longitude", pin.lng)
+            put(
+                "cartProducts",
+                buildJsonArray {
+                    items.forEach { item ->
+                        val handle = item.cartHandle as? ProviderCartHandle.Zepto
+                        add(
+                            buildJsonObject {
+                                put("storeProductId", handle?.storeProductId ?: item.catalogId)
+                                put("productVariantId", handle?.productVariantId ?: item.catalogId)
+                                put("mrp", item.mrpPaise)
+                                put("quantity", item.quantity)
+                                put("isDiscountApplicable", true)
+                                put("isAddedToGiftBag", false)
+                                put("actionType", "INCREMENT")
+                            },
+                        )
+                    }
+                },
+            )
+            put("useZeptoCash", useZeptoCash)
+            put("isLayoutRequired", true)
+            put("riderTip", 0)
+            put("locationToAddressDistance", -1)
+            put("deliveryInstructions", JsonObject(emptyMap()))
+            put("swappedPvIds", JsonObject(emptyMap()))
+            put("removedCampaignProducts", JsonArray(emptyList()))
+            put("availedCampaignProducts", JsonArray(emptyList()))
+            put("availedCampaignProductIds", JsonArray(emptyList()))
+            put("oosProductMeta", JsonArray(emptyList()))
+            put("oosRecommendationsPvids", JsonArray(emptyList()))
+            put("sessionMeta", buildJsonObject { put("clearUnserviceableProductsWidget", false) })
+        }
+        return json.encodeToString(JsonObject.serializer(), payload)
+    }
+
+    private fun parseLiveBill(
+        root: JsonObject,
+        requestedItems: List<DesiredCartItem>,
+        isPass: Boolean,
+        etaMinutes: Int?,
+    ): CartQuote {
+        val itemTotalPaise = root["itemTotalAmount"]?.jsonPrimitive?.longOrNull
+            ?: requestedItems.sumOf { it.unitPricePaise * it.quantity }
+        val mrpTotalPaise = root["mrpTotalAmount"]?.jsonPrimitive?.longOrNull
+            ?: requestedItems.sumOf { it.mrpPaise * it.quantity }
+
+        var deliveryPaise = root["deliveryFee"]?.jsonPrimitive?.longOrNull ?: 0L
+        var handlingPaise = 0L
+        var smallCartPaise = 0L
+        var surgePaise = 0L
+        var taxOnChargesPaise = root["taxesAndChargesAmount"]?.jsonPrimitive?.longOrNull ?: 0L
+        var otherPaise = 0L
+
+        val feesArray = root["fees"]?.asArrayOrNull().orEmpty()
+        for (fee in feesArray) {
+            val feeObj = fee.asObjectOrNull() ?: continue
+            val amount = feeObj["amount"]?.jsonPrimitive?.longOrNull ?: 0L
+            val type = (feeObj["type"]?.jsonPrimitive?.contentOrNull
+                ?: feeObj["name"]?.jsonPrimitive?.contentOrNull)
+                .orEmpty()
+                .uppercase()
+            when {
+                type.contains("DELIVERY") -> if (deliveryPaise == 0L) deliveryPaise = amount
+                type.contains("HANDLING") -> handlingPaise += amount
+                type.contains("SMALL") -> smallCartPaise += amount
+                type.contains("SURGE") || type.contains("RAIN") -> surgePaise += amount
+                type.contains("TAX") || type.contains("GST") -> if (taxOnChargesPaise == 0L) taxOnChargesPaise = amount
+                else -> otherPaise += amount
+            }
+        }
+
+        val fees = CartFees(
+            deliveryPaise = deliveryPaise,
+            handlingPaise = handlingPaise,
+            smallCartPaise = smallCartPaise,
+            surgePaise = surgePaise,
+            taxOnChargesPaise = taxOnChargesPaise,
+            otherPaise = otherPaise,
+        )
+
+        val walletCreditAppliedPaise = root["zeptoCashUsed"]?.jsonPrimitive?.longOrNull
+            ?: root["walletCreditApplied"]?.jsonPrimitive?.longOrNull
+            ?: 0L
+
+        val freeDeliveryThresholdPaise = if (isPass) {
+            root["zeroFeeMov"]?.jsonPrimitive?.longOrNull
+        } else {
+            root["nonPassZeroFeeMov"]?.jsonPrimitive?.longOrNull
+                ?: root["zeroFeeMov"]?.jsonPrimitive?.longOrNull
+        } ?: httpClient.currentConfig.feeSlabs.freeDeliveryThresholdPaise.takeIf { it > 0L }
+
+        val amountToFreeDeliveryPaise = freeDeliveryThresholdPaise?.let { threshold ->
+            (threshold - itemTotalPaise).coerceAtLeast(0L)
+        }
+
+        val unitPriceByVariant = mutableMapOf<String, Long>()
+        val outOfStockVariants = mutableSetOf<String>()
+        var missingItemsCount = 0
+        val storeCarts = root["storeLevelCartProducts"]?.asArrayOrNull().orEmpty()
+        for (storeCart in storeCarts) {
+            val cartProducts = storeCart.asObjectOrNull()?.get("cartProducts")?.asArrayOrNull().orEmpty()
+            for (product in cartProducts) {
+                val productObj = product.asObjectOrNull() ?: continue
+                val pvId = productObj["productVariantId"]?.jsonPrimitive?.contentOrNull
+                val finalPrice = productObj["unitFinalSellingPrice"]?.jsonPrimitive?.longOrNull
+                if (pvId != null && finalPrice != null) {
+                    unitPriceByVariant[pvId] = finalPrice
+                }
+                if (productObj["outOfStock"]?.jsonPrimitive?.booleanOrNull == true) {
+                    missingItemsCount += 1
+                    if (pvId != null) {
+                        outOfStockVariants.add(pvId)
+                    }
+                }
+            }
+        }
+
+        val lineItems = requestedItems.map { item ->
+            val pvId = (item.cartHandle as? ProviderCartHandle.Zepto)?.productVariantId ?: item.catalogId
+            CartLineItem(
+                catalogId = item.catalogId,
+                title = item.title,
+                quantity = item.quantity,
+                unitPricePaise = unitPriceByVariant[pvId] ?: item.unitPricePaise,
+                mrpPaise = item.mrpPaise,
+                matchType = if (pvId in outOfStockVariants) MatchType.OOS else MatchType.EXACT,
+            )
+        }
+
+        val netPayablePaise = root["toPay"]?.jsonPrimitive?.longOrNull
+            ?: root["grandTotalAmount"]?.jsonPrimitive?.longOrNull
+            ?: (itemTotalPaise + deliveryPaise + handlingPaise + smallCartPaise + surgePaise + taxOnChargesPaise + otherPaise - walletCreditAppliedPaise)
+
+        return CartQuote(
+            platformId = PlatformId.ZEPTO,
+            status = if (missingItemsCount > 0) QuoteStatus.PARTIAL_OOS else QuoteStatus.READY,
+            quoteFreshness = QuoteFreshness.LIVE_CART_BILL,
+            lineItems = lineItems,
+            itemSubtotalPaise = itemTotalPaise,
+            mrpTotalPaise = mrpTotalPaise,
+            missingItemsCount = missingItemsCount,
+            fees = fees,
+            freeDeliveryThresholdPaise = freeDeliveryThresholdPaise,
+            amountToFreeDeliveryPaise = amountToFreeDeliveryPaise,
+            walletCreditAppliedPaise = walletCreditAppliedPaise,
+            netPayablePaise = netPayablePaise,
+            etaMinutes = etaMinutes,
+            checkout = CartCheckoutInfo(
+                inAppWebviewReady = true,
+                appHandoffSupport = AppHandoffSupport.UNSUPPORTED,
+                appHandoffNote = httpClient.currentConfig.capabilities.appHandoffNote,
+            ),
+        )
+    }
+
+    private fun buildLocalStorageCartJson(items: List<DesiredCartItem>, defaultStoreId: String?): String {
+        val payload = buildJsonObject {
+            put(
+                "items",
+                buildJsonArray {
+                    items.forEach { item ->
+                        val handle = item.cartHandle as? ProviderCartHandle.Zepto
+                        add(
+                            buildJsonObject {
+                                put("productVariantId", handle?.productVariantId ?: item.catalogId)
+                                put("storeProductId", handle?.storeProductId ?: item.catalogId)
+                                put("storeId", handle?.storeId ?: defaultStoreId.orEmpty())
+                                put("name", item.title)
+                                put("quantity", item.quantity)
+                                put("unitPricePaise", item.unitPricePaise)
+                                put("mrpPaise", item.mrpPaise)
+                            },
+                        )
+                    }
+                },
+            )
+        }
+        return json.encodeToString(JsonObject.serializer(), payload)
+    }
+
+    private fun errorQuote(status: QuoteStatus, etaMinutes: Int?): CartQuote = CartQuote(
+        platformId = PlatformId.ZEPTO,
+        status = status,
+        quoteFreshness = QuoteFreshness.LIVE_CART_BILL,
+        etaMinutes = etaMinutes,
+        checkout = CartCheckoutInfo(
+            inAppWebviewReady = true,
+            appHandoffSupport = AppHandoffSupport.UNSUPPORTED,
+            appHandoffNote = httpClient.currentConfig.capabilities.appHandoffNote,
+        ),
+    )
+
+    private fun parseEtaMinutes(raw: String?): Int? {
+        if (raw.isNullOrBlank()) return null
+        return Regex("\\d+").find(raw)?.value?.toIntOrNull()
+    }
+
+    private fun readIntKnob(name: String, defaultValue: Int): Int {
+        val spec = httpClient.currentConfig.knobs[name] ?: return defaultValue
+        return spec.value.jsonPrimitive.intOrNull ?: defaultValue
+    }
+
+    private fun readStringKnob(config: ProviderConfig, name: String, defaultValue: String): String {
+        val spec = config.knobs[name] ?: return defaultValue
+        return spec.value.jsonPrimitive.contentOrNull?.takeIf { it.isNotBlank() } ?: defaultValue
+    }
+
+    private fun parseJsonObject(body: String): JsonObject =
+        runCatching { json.parseToJsonElement(body).jsonObject }.getOrDefault(JsonObject(emptyMap()))
+
+    companion object {
+        const val WEB_ORIGIN = "https://www.zepto.com"
+        const val BFF_BASE_URL = "https://bff-gateway.zepto.com"
+        const val DEFAULT_CHECKOUT_URL = "https://www.zepto.com/cart"
+        const val LOCAL_STORAGE_CART_KEY = "zepto_cart"
+        const val MIN_APP_VERSION = "18.3.0"
+
+        private const val COMPATIBLE_COMPONENTS =
+            "CONVENIENCE_FEE,RAIN_FEE,COUPONS,PASS,ZEPTO_CASH"
+        private const val DEFAULT_SEARCH_PAGE_COUNT = 5
+        private const val DEFAULT_BILLING_MAX_ATTEMPTS = 5
+    }
+}
+
+private fun JsonElement.asObjectOrNull(): JsonObject? = this as? JsonObject
+private fun JsonElement.asArrayOrNull(): JsonArray? = this as? JsonArray

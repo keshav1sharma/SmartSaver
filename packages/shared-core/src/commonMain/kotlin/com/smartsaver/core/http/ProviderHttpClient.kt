@@ -90,6 +90,18 @@ class ProviderHttpClient(
         expectJson = expectJson,
     )
 
+    suspend fun get(
+        url: String,
+        expectJson: Boolean = true,
+        headersProvider: (ProviderConfig) -> Map<String, String>,
+    ): ProviderHttpResponse = execute(
+        method = HttpMethod.Get,
+        url = url,
+        body = null,
+        expectJson = expectJson,
+        headersProvider = headersProvider,
+    )
+
     suspend fun post(
         url: String,
         body: String? = null,
@@ -103,6 +115,19 @@ class ProviderHttpClient(
         expectJson = expectJson,
     )
 
+    suspend fun post(
+        url: String,
+        body: String? = null,
+        expectJson: Boolean = true,
+        headersProvider: (ProviderConfig) -> Map<String, String>,
+    ): ProviderHttpResponse = execute(
+        method = HttpMethod.Post,
+        url = url,
+        body = body,
+        expectJson = expectJson,
+        headersProvider = headersProvider,
+    )
+
     suspend fun execute(
         method: HttpMethod,
         url: String,
@@ -112,7 +137,23 @@ class ProviderHttpClient(
     ): ProviderHttpResponse = executeInternal(
         method = method,
         url = url,
-        headers = headers,
+        headersProvider = { headers },
+        body = body,
+        expectJson = expectJson,
+        challengeRetried = false,
+        upgradeRetried = false,
+    )
+
+    suspend fun execute(
+        method: HttpMethod,
+        url: String,
+        body: String? = null,
+        expectJson: Boolean = true,
+        headersProvider: (ProviderConfig) -> Map<String, String>,
+    ): ProviderHttpResponse = executeInternal(
+        method = method,
+        url = url,
+        headersProvider = headersProvider,
         body = body,
         expectJson = expectJson,
         challengeRetried = false,
@@ -122,7 +163,7 @@ class ProviderHttpClient(
     private suspend fun executeInternal(
         method: HttpMethod,
         url: String,
-        headers: Map<String, String>,
+        headersProvider: (ProviderConfig) -> Map<String, String>,
         body: String?,
         expectJson: Boolean,
         challengeRetried: Boolean,
@@ -131,6 +172,7 @@ class ProviderHttpClient(
         val activeConfig = currentConfigState.value
         val origin = validateOrigin(activeConfig, url)
         challengeRecovery.checkNotInCooldown(activeConfig.platformId)
+        val headers = headersProvider(activeConfig)
 
         val response = rateLimiter.withPermit {
             val capturedGeneration = sessionGenerationState.value
@@ -173,7 +215,7 @@ class ProviderHttpClient(
                     return executeInternal(
                         method = method,
                         url = url,
-                        headers = headers,
+                        headersProvider = headersProvider,
                         body = body,
                         expectJson = expectJson,
                         challengeRetried = challengeRetried,
@@ -210,7 +252,7 @@ class ProviderHttpClient(
                 return executeInternal(
                     method = method,
                     url = url,
-                    headers = headers,
+                    headersProvider = headersProvider,
                     body = body,
                     expectJson = expectJson,
                     challengeRetried = true,
