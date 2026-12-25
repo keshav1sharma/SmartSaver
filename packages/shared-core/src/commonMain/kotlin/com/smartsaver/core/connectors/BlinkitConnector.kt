@@ -1,0 +1,585 @@
+package com.smartsaver.core.connectors
+
+import com.smartsaver.core.http.CookieBridge
+import com.smartsaver.core.http.ProviderHttpClient
+import com.smartsaver.core.http.ProviderHttpException
+import com.smartsaver.core.model.AppHandoffSupport
+import com.smartsaver.core.model.CartCheckoutInfo
+import com.smartsaver.core.model.CartFees
+import com.smartsaver.core.model.CartLineItem
+import com.smartsaver.core.model.CartQuote
+import com.smartsaver.core.model.MatchType
+import com.smartsaver.core.model.PlatformId
+import com.smartsaver.core.model.PreExistingCartPolicy
+import com.smartsaver.core.model.ProviderCartHandle
+import com.smartsaver.core.model.QuoteFreshness
+import com.smartsaver.core.model.QuoteStatus
+import com.smartsaver.core.model.ShadowCartLedger
+import io.ktor.http.encodeURLQueryComponent
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.put
+import kotlin.math.roundToLong
+
+data class BlinkitSessionTokens(
+    val accessToken: String,
+    val authKey: String,
+)
+
+class BlinkitConnector(
+    private val httpClient: ProviderHttpClient,
+    private val cookieBridge: CookieBridge,
+    private val json: Json = Json { ignoreUnknownKeys = true },
+    private val tokenProvider: suspend () -> BlinkitSessionTokens? = { null },
+    private val tokenRefresher: suspend () -> BlinkitSessionTokens? = { null },
+    private val onSignOutCallback: (suspend () -> Unit)? = null,
+) : StoreConnector {
+    override val platformId: PlatformId = PlatformId.BLINKIT
+
+    override suspend fun checkServiceabilityAndEta(pin: DeliveryPin): StoreContext {
+        val locationUrl = "$BASE_URL/location/info?lat=${pin.lat}&lon=${pin.lng}"
+        val locationResponse = httpClient.get(
+            url = locationUrl,
+            headers = defaultHeaders(),
+        )
+        val locationObj = parseJsonObject(locationResponse.body)
+        val isServiceable = locationObj["is_serviceable"]?.jsonPrimitive?.booleanOrNull ?: true
+        val merchantId = locationObj["merchant_id"]?.jsonPrimitive?.contentOrNull
+            ?: locationObj["store_id"]?.jsonPrimitive?.contentOrNull
+
+        val etaResponse = httpClient.get(
+            url = "$BASE_URL/v1/consumerweb/eta",
+            headers = defaultHeaders() + mapOf(
+                "lat" to pin.lat.toString(),
+                "lon" to pin.lng.toString(),
+            ),
+        )
+        val etaObj = parseJsonObject(etaResponse.body)
+        val etaMinutes = etaObj["eta_in_minutes"]?.jsonPrimitive?.intOrNull
+        val etaStoreId = etaObj["store_id"]?.jsonPrimitive?.contentOrNull
+            ?: etaObj["merchant_id"]?.jsonPrimitive?.contentOrNull
+
+        val metadata = buildMap {
+            merchantId?.let { put("merchant_id", it) }
+            etaObj["status_code"]?.jsonPrimitive?.contentOrNull?.let { put("status_code", it) }
+        }
+
+        return StoreContext(
+            platformId = PlatformId.BLINKIT,
+            addressId = pin.addressId,
+            darkStoreId = merchantId ?: etaStoreId,
+            isServiceable = isServiceable,
+            etaMinutes = etaMinutes,
+            minOrderPaise = httpClient.currentConfig.feeSlabs.minOrderPaise,
+            providerMetadata = metadata,
+        )
+    }
+
+    override suspend fun search(query: String, context: StoreContext, pin: DeliveryPin): List<StoreOffer> {
+        val trimmedQuery = query.trim()
+        if (trimmedQuery.isEmpty()) return emptyList()
+
+        val searchPages = readIntKnob("searchPages", DEFAULT_SEARCH_PAGES)
+        val pageSize = readIntKnob("searchPageSize", DEFAULT_SEARCH_PAGE_SIZE)
+        val resultLimit = readIntKnob("searchResultLimit", DEFAULT_SEARCH_RESULT_LIMIT)
+        val encodedQuery = trimmedQuery.encodeURLQueryComponent()
+
+        val headers = defaultHeaders() + mapOf(
+            "lat" to pin.lat.toString(),
+            "lon" to pin.lng.toString(),
+        )
+
+        val offers = mutableListOf<StoreOffer>()
+        val seenIds = mutableSetOf<String>()
+
+        for (page in 0 until searchPages) {
+            if (offers.size >= resultLimit) break
+            val offset = page * pageSize
+            val url = "$BASE_URL/v1/layout/search?q=$encodedQuery&offset=$offset&limit=$pageSize"
+            val response = httpClient.post(
+                url = url,
+                body = "{}",
+                headers = headers,
+            )
+            val pageOffers = parseSearchOffers(response.body)
+            if (pageOffers.isEmpty()) break
+
+            for (offer in pageOffers) {
+                if (seenIds.add(offer.catalogId)) {
+                    offers.add(offer)
+                    if (offers.size >= resultLimit) break
+                }
+            }
+        }
+
+        return offers
+    }
+
+    override suspend fun fetchLiveBill(
+        items: List<DesiredCartItem>,
+        account: AccountPreferences,
+        context: StoreContext,
+        pin: DeliveryPin,
+    ): CartQuote? {
+        if (items.isEmpty()) return null
+
+        val initialTokens = tokenProvider()
+        if (initialTokens == null && account.isSignedIn) {
+            return errorQuote(QuoteStatus.AUTH_REQUIRED, context.etaMinutes)
+        }
+
+        val deviceId = extractCookieValue(cookieBridge.getCookieHeader(BASE_URL), DEVICE_ID_COOKIE)
+        val body = buildCartBillRequestBody(items)
+
+        return try {
+            val response = executeBillRequest(body, pin, initialTokens, deviceId)
+            parseLiveBill(response.body, items, context.etaMinutes)
+        } catch (_: ProviderHttpException.SessionExpired) {
+            val refreshed = tokenRefresher()
+            if (refreshed == null) {
+                return errorQuote(
+                    if (initialTokens == null) QuoteStatus.AUTH_REQUIRED else QuoteStatus.EXPIRED_SESSION,
+                    context.etaMinutes,
+                )
+            }
+            try {
+                val retryResponse = executeBillRequest(body, pin, refreshed, deviceId)
+                parseLiveBill(retryResponse.body, items, context.etaMinutes)
+            } catch (_: ProviderHttpException.SessionExpired) {
+                errorQuote(QuoteStatus.EXPIRED_SESSION, context.etaMinutes)
+            }
+        }
+    }
+
+    override suspend fun syncCheckoutCart(
+        items: List<DesiredCartItem>,
+        policy: PreExistingCartPolicy,
+        ledger: ShadowCartLedger?,
+        context: StoreContext,
+        pin: DeliveryPin,
+    ): CheckoutSyncResult {
+        if (items.isEmpty()) {
+            return CheckoutSyncResult(
+                synced = false,
+                appliedPolicy = policy,
+                errorMessage = "Cannot sync an empty cart",
+            )
+        }
+
+        val localStoragePayload = mapOf(
+            LOCAL_STORAGE_CART_KEY to buildLocalStorageCartJson(items),
+        )
+
+        val deviceId = extractCookieValue(cookieBridge.getCookieHeader(BASE_URL), DEVICE_ID_COOKIE)
+        val shareCartUrl = runCatching {
+            val shareHeaders = buildMap {
+                putAll(defaultHeaders())
+                put("lat", pin.lat.toString())
+                put("lon", pin.lng.toString())
+                if (!deviceId.isNullOrBlank()) {
+                    put("device_id", deviceId)
+                }
+            }
+            val response = httpClient.post(
+                url = "$BASE_URL/v1/assist/cart/share",
+                body = buildShareCartRequestBody(items),
+                headers = shareHeaders,
+            )
+            parseShareCartDeeplink(response.body)
+        }.getOrNull()
+
+        return CheckoutSyncResult(
+            synced = true,
+            appliedPolicy = policy,
+            shareCartUrl = shareCartUrl,
+            localStoragePayload = localStoragePayload,
+            requiresIndexedDbClear = false,
+            updatedLedger = ledger,
+        )
+    }
+
+    override fun buildCheckoutHandoff(
+        syncResult: CheckoutSyncResult,
+        context: StoreContext,
+    ): CheckoutHandoffDescriptor {
+        val config = httpClient.currentConfig
+        val checkoutUrl = config.deepLinks.fallbackWebUrl ?: DEFAULT_CHECKOUT_URL
+        return CheckoutHandoffDescriptor(
+            platformId = PlatformId.BLINKIT,
+            checkoutUrl = checkoutUrl,
+            appHandoffSupport = config.capabilities.appHandoffSupport,
+            appHandoffNote = config.capabilities.appHandoffNote,
+            shareCartDeeplink = syncResult.shareCartUrl,
+            localStoragePreload = syncResult.localStoragePayload,
+            clearIndexedDbBeforeLoad = false,
+        )
+    }
+
+    override suspend fun signOut() {
+        httpClient.incrementSessionGeneration()
+        onSignOutCallback?.invoke()
+    }
+
+    private suspend fun executeBillRequest(
+        body: String,
+        pin: DeliveryPin,
+        tokens: BlinkitSessionTokens?,
+        deviceId: String?,
+    ) = httpClient.post(
+        url = "$BASE_URL/v5/carts",
+        body = body,
+        headers = billingHeaders(pin, tokens, deviceId),
+    )
+
+    private fun defaultHeaders(): Map<String, String> = mapOf(
+        "Accept" to "*/*",
+        "Accept-Language" to "en-US,en;q=0.5",
+        "Content-Type" to "application/json",
+        "Origin" to BASE_URL,
+        "app_client" to "consumer_web",
+        "platform" to "mobile_web",
+        "rn_bundle_version" to RN_BUNDLE_VERSION,
+        "web_app_version" to WEB_APP_VERSION,
+    )
+
+    private fun billingHeaders(
+        pin: DeliveryPin,
+        tokens: BlinkitSessionTokens?,
+        deviceId: String?,
+    ): Map<String, String> = buildMap {
+        putAll(defaultHeaders())
+        put("Referer", DEFAULT_CHECKOUT_URL)
+        put("qd_sdk_request", "true")
+        put("x-age-consent-granted", "false")
+        put("app_version", BILLING_APP_VERSION)
+        put("lat", pin.lat.toString())
+        put("lon", pin.lng.toString())
+        if (!deviceId.isNullOrBlank()) {
+            put("device_id", deviceId)
+        }
+        if (tokens != null) {
+            put("auth_key", tokens.authKey)
+            put("access_token", tokens.accessToken)
+        }
+    }
+
+    private fun buildCartBillRequestBody(items: List<DesiredCartItem>): String {
+        val payload = buildJsonObject {
+            put("promo_codes", buildJsonArray { add(JsonPrimitive("")) })
+            put(
+                "items",
+                buildJsonArray {
+                    items.forEach { item ->
+                        add(
+                            buildJsonObject {
+                                put("product_id", item.productId())
+                                put("quantity", item.quantity)
+                            },
+                        )
+                    }
+                },
+            )
+        }
+        return json.encodeToString(JsonObject.serializer(), payload)
+    }
+
+    private fun buildShareCartRequestBody(items: List<DesiredCartItem>): String {
+        val totalItems = items.sumOf { it.quantity }
+        val totalValueRupees = items.sumOf { it.unitPricePaise * it.quantity } / 100L
+        val payload = buildJsonObject {
+            put("show_share_cart_preview", false)
+            put("total_items", totalItems)
+            put("cart_value", totalValueRupees)
+            put(
+                "items",
+                buildJsonArray {
+                    items.forEach { item ->
+                        add(
+                            buildJsonObject {
+                                put("product_id", item.productId())
+                                put("name", item.title)
+                                put("image_url", "")
+                                put("mrp", item.mrpPaise / 100L)
+                                put("quantity", item.quantity)
+                            },
+                        )
+                    }
+                },
+            )
+        }
+        return json.encodeToString(JsonObject.serializer(), payload)
+    }
+
+    private fun buildLocalStorageCartJson(items: List<DesiredCartItem>): String {
+        val payload = buildJsonObject {
+            put(
+                "items",
+                buildJsonArray {
+                    items.forEach { item ->
+                        add(
+                            buildJsonObject {
+                                put("product_id", item.productId())
+                                put("name", item.title)
+                                put("quantity", item.quantity)
+                                put("price", item.unitPricePaise / 100.0)
+                                put("mrp", item.mrpPaise / 100.0)
+                            },
+                        )
+                    }
+                },
+            )
+        }
+        return json.encodeToString(JsonObject.serializer(), payload)
+    }
+
+    private fun parseSearchOffers(responseBody: String): List<StoreOffer> {
+        val root = parseJsonObject(responseBody)
+        val snippets = root["response"]?.asObjectOrNull()?.get("snippets")?.asArrayOrNull() ?: return emptyList()
+        val offers = mutableListOf<StoreOffer>()
+
+        for (snippet in snippets) {
+            val data = snippet.asObjectOrNull()?.get("data")?.asObjectOrNull() ?: continue
+            val variants = data["variant_list"]?.asArrayOrNull()
+            if (!variants.isNullOrEmpty()) {
+                variants.forEach { variant ->
+                    parseOfferObject(variant.asObjectOrNull() ?: return@forEach)?.let(offers::add)
+                }
+            } else {
+                parseOfferObject(data)?.let(offers::add)
+            }
+        }
+
+        return offers
+    }
+
+    private fun parseOfferObject(data: JsonObject): StoreOffer? {
+        val productId = data["product_id"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+            ?: return null
+        val titleObj = data["title"]
+        val title = when (titleObj) {
+            is JsonObject -> titleObj["text"]?.jsonPrimitive?.contentOrNull
+            is JsonPrimitive -> titleObj.contentOrNull
+            else -> null
+        }?.trim().orEmpty()
+        if (title.isEmpty()) return null
+
+        val pricePaise = parseRupeesToPaise(data["normal_price"] ?: data["price"]) ?: return null
+        val mrpPaise = parseRupeesToPaise(data["mrp"]) ?: pricePaise
+        val inventory = data["inventory"]?.jsonPrimitive?.intOrNull
+        val isSoldOut = data["is_sold_out"]?.jsonPrimitive?.booleanOrNull == true
+        val productState = data["product_state"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        val inStock = !isSoldOut &&
+            !productState.equals("out_of_stock", ignoreCase = true) &&
+            (inventory == null || inventory > 0)
+
+        val brand = data["brand_name"]?.let { el ->
+            when (el) {
+                is JsonObject -> el["text"]?.jsonPrimitive?.contentOrNull
+                is JsonPrimitive -> el.contentOrNull
+                else -> null
+            }
+        }?.takeIf { it.isNotBlank() }
+
+        val packText = data["variant"]?.jsonPrimitive?.contentOrNull
+            ?: data["unit"]?.jsonPrimitive?.contentOrNull
+            ?: ""
+
+        val imageUrl = data["media_container"]?.asObjectOrNull()
+            ?.get("items")?.asArrayOrNull()
+            ?.firstOrNull()?.asObjectOrNull()
+            ?.get("image")?.asObjectOrNull()
+            ?.get("url")?.jsonPrimitive?.contentOrNull
+            ?: data["image_url"]?.jsonPrimitive?.contentOrNull
+
+        return StoreOffer(
+            platformId = PlatformId.BLINKIT,
+            catalogId = productId,
+            title = title,
+            brand = brand,
+            packText = packText,
+            pricePaise = pricePaise,
+            mrpPaise = mrpPaise,
+            inStock = inStock,
+            imageUrl = imageUrl,
+            cartHandle = ProviderCartHandle.Simple(productId),
+        )
+    }
+
+    private fun parseLiveBill(
+        responseBody: String,
+        requestedItems: List<DesiredCartItem>,
+        etaMinutes: Int?,
+    ): CartQuote {
+        val root = parseJsonObject(responseBody)
+        val billDetails = root["cart_data"]?.asObjectOrNull()?.get("bill_details")?.asObjectOrNull()
+            ?: root["bill_details"]?.asObjectOrNull()
+            ?: JsonObject(emptyMap())
+
+        val unavailableByProduct = mutableMapOf<String, Int>()
+        val shipments = root["shipments"]?.asArrayOrNull().orEmpty()
+        for (shipment in shipments) {
+            val shipmentItems = shipment.asObjectOrNull()?.get("items")?.asArrayOrNull().orEmpty()
+            for (item in shipmentItems) {
+                val itemObj = item.asObjectOrNull() ?: continue
+                val pid = itemObj["product_id"]?.jsonPrimitive?.contentOrNull ?: continue
+                val unavailableQty = itemObj["unavailable_quantity"]?.jsonPrimitive?.intOrNull ?: 0
+                if (unavailableQty > 0) {
+                    unavailableByProduct[pid] = (unavailableByProduct[pid] ?: 0) + unavailableQty
+                }
+            }
+        }
+
+        val missingItemsCount = unavailableByProduct.values.sum()
+        val lineItems = requestedItems.map { item ->
+            CartLineItem(
+                catalogId = item.catalogId,
+                title = item.title,
+                quantity = item.quantity,
+                unitPricePaise = item.unitPricePaise,
+                mrpPaise = item.mrpPaise,
+                matchType = MatchType.EXACT,
+            )
+        }
+
+        val computedSubtotal = requestedItems.sumOf { it.unitPricePaise * it.quantity }
+        val mrpTotalPaise = requestedItems.sumOf { it.mrpPaise * it.quantity }
+
+        val deliveryPaise = parseRupeesToPaise(billDetails["delivery_charge"]) ?: 0L
+        val handlingPaise = parseRupeesToPaise(billDetails["additional_charge"]) ?: 0L
+        val smallCartPaise = parseRupeesToPaise(billDetails["small_cart_charge"]) ?: 0L
+        val surgePaise = parseRupeesToPaise(billDetails["surge_charge_v2"])
+            ?: parseRupeesToPaise(billDetails["surge_charge"])
+            ?: 0L
+        val slotPaise = parseRupeesToPaise(billDetails["slot_charge"]) ?: 0L
+        val taxOnChargesPaise = parseRupeesToPaise(billDetails["total_tax_on_charges"]) ?: 0L
+        val otherPaise = parseRupeesToPaise(billDetails["round_off_amount"]) ?: 0L
+
+        val fees = CartFees(
+            deliveryPaise = deliveryPaise,
+            handlingPaise = handlingPaise,
+            smallCartPaise = smallCartPaise,
+            surgePaise = surgePaise,
+            slotPaise = slotPaise,
+            taxOnChargesPaise = taxOnChargesPaise,
+            otherPaise = otherPaise,
+        )
+
+        val itemSubtotalPaise = parseRupeesToPaise(billDetails["item_total"]) ?: computedSubtotal
+        val freeDeliveryThresholdPaise = parseRupeesToPaise(billDetails["free_delivery_mov"])
+            ?: parseRupeesToPaise(
+                billDetails["flat_delivery_charge_attributes"]?.asObjectOrNull()?.get("min_order_value"),
+            )
+            ?: httpClient.currentConfig.feeSlabs.freeDeliveryThresholdPaise.takeIf { it > 0L }
+
+        val amountToFreeDeliveryPaise = freeDeliveryThresholdPaise?.let { threshold ->
+            (threshold - itemSubtotalPaise).coerceAtLeast(0L)
+        }
+
+        val netPayablePaise = parseRupeesToPaise(billDetails["payable_amount"])
+            ?: parseRupeesToPaise(billDetails["bill_total"])
+            ?: (itemSubtotalPaise + deliveryPaise + handlingPaise + smallCartPaise + surgePaise + slotPaise + taxOnChargesPaise + otherPaise)
+
+        return CartQuote(
+            platformId = PlatformId.BLINKIT,
+            status = if (missingItemsCount > 0) QuoteStatus.PARTIAL_OOS else QuoteStatus.READY,
+            quoteFreshness = QuoteFreshness.LIVE_CART_BILL,
+            lineItems = lineItems,
+            itemSubtotalPaise = itemSubtotalPaise,
+            mrpTotalPaise = mrpTotalPaise,
+            missingItemsCount = missingItemsCount,
+            fees = fees,
+            freeDeliveryThresholdPaise = freeDeliveryThresholdPaise,
+            amountToFreeDeliveryPaise = amountToFreeDeliveryPaise,
+            netPayablePaise = netPayablePaise,
+            etaMinutes = etaMinutes,
+            checkout = checkoutInfo(),
+        )
+    }
+
+    private fun parseShareCartDeeplink(responseBody: String): String? {
+        val root = parseJsonObject(responseBody)
+        val data = root["data"]?.asObjectOrNull() ?: return null
+        return data["deferred_deeplink"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+    }
+
+    private fun errorQuote(status: QuoteStatus, etaMinutes: Int?): CartQuote = CartQuote(
+        platformId = PlatformId.BLINKIT,
+        status = status,
+        quoteFreshness = QuoteFreshness.LIVE_CART_BILL,
+        etaMinutes = etaMinutes,
+        checkout = checkoutInfo(),
+    )
+
+    private fun checkoutInfo(): CartCheckoutInfo {
+        val capabilities = httpClient.currentConfig.capabilities
+        return CartCheckoutInfo(
+            inAppWebviewReady = true,
+            appHandoffSupport = capabilities.appHandoffSupport,
+            appHandoffNote = capabilities.appHandoffNote,
+        )
+    }
+
+    private fun readIntKnob(name: String, defaultValue: Int): Int {
+        val spec = httpClient.currentConfig.knobs[name] ?: return defaultValue
+        return spec.value.jsonPrimitive.intOrNull ?: defaultValue
+    }
+
+    private fun parseJsonObject(body: String): JsonObject =
+        runCatching { json.parseToJsonElement(body).jsonObject }.getOrDefault(JsonObject(emptyMap()))
+
+    private fun DesiredCartItem.productId(): String = when (val handle = cartHandle) {
+        is ProviderCartHandle.Simple -> handle.productId
+        else -> catalogId
+    }
+
+    companion object {
+        const val BASE_URL = "https://blinkit.com"
+        const val DEFAULT_CHECKOUT_URL = "https://blinkit.com/cart"
+        const val LOCAL_STORAGE_CART_KEY = "cart"
+        const val DEVICE_ID_COOKIE = "gr_1_deviceId"
+
+        private const val RN_BUNDLE_VERSION = "1009003012"
+        private const val WEB_APP_VERSION = "1008010016"
+        private const val BILLING_APP_VERSION = "1010101010"
+        private const val DEFAULT_SEARCH_PAGES = 3
+        private const val DEFAULT_SEARCH_PAGE_SIZE = 12
+        private const val DEFAULT_SEARCH_RESULT_LIMIT = 40
+    }
+}
+
+private fun JsonElement.asObjectOrNull(): JsonObject? = this as? JsonObject
+private fun JsonElement.asArrayOrNull(): JsonArray? = this as? JsonArray
+
+private fun parseRupeesToPaise(element: JsonElement?): Long? {
+    val primitive = element as? JsonPrimitive ?: return null
+    val numeric = primitive.doubleOrNull
+        ?: primitive.contentOrNull
+            ?.replace("₹", "")
+            ?.replace(",", "")
+            ?.trim()
+            ?.toDoubleOrNull()
+        ?: return null
+    return (numeric * 100.0).roundToLong()
+}
+
+internal fun extractCookieValue(cookieHeader: String?, name: String): String? {
+    if (cookieHeader.isNullOrBlank()) return null
+    return cookieHeader.split(';')
+        .map { it.trim() }
+        .firstOrNull { it.startsWith("$name=") }
+        ?.substringAfter('=')
+        ?.takeIf { it.isNotEmpty() }
+}
