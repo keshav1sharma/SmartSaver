@@ -444,13 +444,14 @@ class BlinkitConnector(
 
         val missingItemsCount = unavailableByProduct.values.sum()
         val lineItems = requestedItems.map { item ->
+            val unavailableQty = unavailableByProduct[item.productId()] ?: 0
             CartLineItem(
                 catalogId = item.catalogId,
                 title = item.title,
                 quantity = item.quantity,
                 unitPricePaise = item.unitPricePaise,
                 mrpPaise = item.mrpPaise,
-                matchType = MatchType.EXACT,
+                matchType = if (unavailableQty >= item.quantity) MatchType.OOS else MatchType.EXACT,
             )
         }
 

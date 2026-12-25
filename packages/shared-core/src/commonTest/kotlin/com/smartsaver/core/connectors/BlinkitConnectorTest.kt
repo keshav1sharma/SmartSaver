@@ -9,6 +9,7 @@ import com.smartsaver.core.model.CartTransferMode
 import com.smartsaver.core.model.DeepLinks
 import com.smartsaver.core.model.FeeSlabs
 import com.smartsaver.core.model.KnobSpec
+import com.smartsaver.core.model.MatchType
 import com.smartsaver.core.model.PlatformId
 import com.smartsaver.core.model.PreExistingCartPolicy
 import com.smartsaver.core.model.ProviderCapabilities
@@ -232,6 +233,8 @@ class BlinkitConnectorTest {
         assertEquals(9500L, quote.itemSubtotalPaise)
         assertEquals(10100L, quote.mrpTotalPaise)
         assertEquals(1, quote.missingItemsCount)
+        assertEquals(MatchType.EXACT, quote.lineItems[0].matchType)
+        assertEquals(MatchType.OOS, quote.lineItems[1].matchType)
         assertEquals(2500L, quote.fees.deliveryPaise)
         assertEquals(900L, quote.fees.handlingPaise)
         assertEquals(2000L, quote.fees.smallCartPaise)

@@ -12,11 +12,13 @@ import com.smartsaver.core.model.MatchType
 import com.smartsaver.core.model.PlatformId
 import com.smartsaver.core.model.PreExistingCartPolicy
 import com.smartsaver.core.model.ProviderCartHandle
+import com.smartsaver.core.model.ProviderConfig
 import com.smartsaver.core.model.QuoteFreshness
 import com.smartsaver.core.model.QuoteStatus
 import com.smartsaver.core.model.ShadowCartLedger
 import com.smartsaver.core.model.WarmMode
 import com.smartsaver.core.session.ProviderSessionGate
+import kotlinx.datetime.Clock
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -42,7 +44,7 @@ class ZeptoConnector(
     private val deviceIdFallback: String = "smartsaver-device",
     private val sessionIdFallback: String = "smartsaver-session",
     private val requestIdProvider: () -> String = { "req-${Random.nextLong(100_000L, 999_999L)}" },
-    private val nowMs: () -> Long = { 0L },
+    private val nowMs: () -> Long = { Clock.System.now().toEpochMilliseconds() },
     private val onSignOutCallback: (suspend () -> Unit)? = null,
 ) : StoreConnector {
     override val platformId: PlatformId = PlatformId.ZEPTO
@@ -60,7 +62,7 @@ class ZeptoConnector(
                 "$BFF_BASE_URL/serviceability-service/api/v1/serviceability?lat=${pin.lat}&long=${pin.lng}"
             val serviceabilityResp = httpClient.get(
                 url = serviceabilityUrl,
-                headers = baseHeaders() + sessionHeaders,
+                headersProvider = { cfg -> baseHeaders(cfg) + sessionHeaders },
             )
 
             val serviceabilityObj = parseJsonObject(serviceabilityResp.body)
@@ -76,19 +78,23 @@ class ZeptoConnector(
             val pageUrl = "$BFF_BASE_URL/lms/api/v2/get_page" +
                 "?latitude=${pin.lat}&longitude=${pin.lng}" +
                 "&page_type=HOME&version=v2&show_new_eta_banner=true&page_size=4&enforce_platform_type=WEB"
-            val pageHeaders = buildMap {
-                putAll(baseHeaders())
-                putAll(sessionHeaders)
-                put("compatible_components", COMPATIBLE_COMPONENTS)
-                if (primaryStoreId != null) {
-                    put("storeId", primaryStoreId)
-                    put("store_id", primaryStoreId)
-                }
-                if (storeIdsHeader.isNotEmpty()) {
-                    put("store_ids", storeIdsHeader)
-                }
-            }
-            val pageResp = httpClient.get(url = pageUrl, headers = pageHeaders)
+            val pageResp = httpClient.get(
+                url = pageUrl,
+                headersProvider = { cfg ->
+                    buildMap {
+                        putAll(baseHeaders(cfg))
+                        putAll(sessionHeaders)
+                        put("compatible_components", COMPATIBLE_COMPONENTS)
+                        if (primaryStoreId != null) {
+                            put("storeId", primaryStoreId)
+                            put("store_id", primaryStoreId)
+                        }
+                        if (storeIdsHeader.isNotEmpty()) {
+                            put("store_ids", storeIdsHeader)
+                        }
+                    }
+                },
+            )
             val pageObj = parseJsonObject(pageResp.body)
             val view = pageObj["storeServiceableInfo"]?.asObjectOrNull()
                 ?.get("storeServiceabilityView")?.asObjectOrNull()
@@ -136,16 +142,7 @@ class ZeptoConnector(
                 ?: storeIdsHeader.split(',').firstOrNull()?.takeIf { it.isNotBlank() }
                 .orEmpty()
 
-            val headers = buildMap {
-                putAll(baseHeaders())
-                putAll(buildSessionHeaders(cookieHeader))
-                put("Content-Type", "application/json")
-                put("X-WITHOUT-BEARER", "true")
-                put("compatible_components", COMPATIBLE_COMPONENTS)
-                if (primaryStoreId.isNotEmpty()) put("storeId", primaryStoreId)
-                if (storeIdsHeader.isNotEmpty()) put("store_ids", storeIdsHeader)
-            }
-
+            val sessionHeaders = buildSessionHeaders(cookieHeader)
             val offers = mutableListOf<StoreOffer>()
             val seenIds = mutableSetOf<String>()
 
@@ -165,7 +162,17 @@ class ZeptoConnector(
                     httpClient.post(
                         url = "$BFF_BASE_URL/user-search-service/api/v3/search",
                         body = requestBody,
-                        headers = headers,
+                        headersProvider = { cfg ->
+                            buildMap {
+                                putAll(baseHeaders(cfg))
+                                putAll(sessionHeaders)
+                                put("Content-Type", "application/json")
+                                put("X-WITHOUT-BEARER", "true")
+                                put("compatible_components", COMPATIBLE_COMPONENTS)
+                                if (primaryStoreId.isNotEmpty()) put("storeId", primaryStoreId)
+                                if (storeIdsHeader.isNotEmpty()) put("store_ids", storeIdsHeader)
+                            }
+                        },
                     )
                 } catch (e: ProviderHttpException.ChallengeRequired) {
                     if (e.statusCode == 299 || e.statusCode == 429) {
@@ -213,16 +220,7 @@ class ZeptoConnector(
                 ?: storeIdsHeader.split(',').firstOrNull()?.takeIf { it.isNotBlank() }
                 .orEmpty()
 
-            val headers = buildMap {
-                putAll(baseHeaders())
-                putAll(buildSessionHeaders(cookieHeader))
-                put("Content-Type", "application/json")
-                put("compatible_components", COMPATIBLE_COMPONENTS)
-                put("isPass", isPass.toString())
-                if (primaryStoreId.isNotEmpty()) put("storeId", primaryStoreId)
-                if (storeIdsHeader.isNotEmpty()) put("store_ids", storeIdsHeader)
-            }
-
+            val sessionHeaders = buildSessionHeaders(cookieHeader)
             val body = buildCartBillRequestBody(items, pin, useZeptoCash)
             var lastBody: String? = null
 
@@ -231,7 +229,17 @@ class ZeptoConnector(
                     httpClient.post(
                         url = "$BFF_BASE_URL/cfs/api/v1/cart/create",
                         body = body,
-                        headers = headers,
+                        headersProvider = { cfg ->
+                            buildMap {
+                                putAll(baseHeaders(cfg))
+                                putAll(sessionHeaders)
+                                put("Content-Type", "application/json")
+                                put("compatible_components", COMPATIBLE_COMPONENTS)
+                                put("isPass", isPass.toString())
+                                if (primaryStoreId.isNotEmpty()) put("storeId", primaryStoreId)
+                                if (storeIdsHeader.isNotEmpty()) put("store_ids", storeIdsHeader)
+                            }
+                        },
                     )
                 } catch (_: ProviderHttpException.SessionExpired) {
                     return@execute errorQuote(QuoteStatus.EXPIRED_SESSION, context.etaMinutes)
@@ -310,13 +318,10 @@ class ZeptoConnector(
         onSignOutCallback?.invoke()
     }
 
-    private fun isThrottled(): Boolean {
-        val current = nowMs()
-        return current > 0L && current < throttleUntilMs
-    }
+    private fun isThrottled(): Boolean = nowMs() < throttleUntilMs
 
-    private fun baseHeaders(): Map<String, String> {
-        val appVersion = readStringKnob("appVersion", MIN_APP_VERSION)
+    private fun baseHeaders(config: ProviderConfig = httpClient.currentConfig): Map<String, String> {
+        val appVersion = readStringKnob(config, "appVersion", MIN_APP_VERSION)
         return mapOf(
             "Origin" to WEB_ORIGIN,
             "Referer" to "$WEB_ORIGIN/",
@@ -571,6 +576,7 @@ class ZeptoConnector(
         }
 
         val unitPriceByVariant = mutableMapOf<String, Long>()
+        val outOfStockVariants = mutableSetOf<String>()
         var missingItemsCount = 0
         val storeCarts = root["storeLevelCartProducts"]?.asArrayOrNull().orEmpty()
         for (storeCart in storeCarts) {
@@ -584,6 +590,9 @@ class ZeptoConnector(
                 }
                 if (productObj["outOfStock"]?.jsonPrimitive?.booleanOrNull == true) {
                     missingItemsCount += 1
+                    if (pvId != null) {
+                        outOfStockVariants.add(pvId)
+                    }
                 }
             }
         }
@@ -596,7 +605,7 @@ class ZeptoConnector(
                 quantity = item.quantity,
                 unitPricePaise = unitPriceByVariant[pvId] ?: item.unitPricePaise,
                 mrpPaise = item.mrpPaise,
-                matchType = MatchType.EXACT,
+                matchType = if (pvId in outOfStockVariants) MatchType.OOS else MatchType.EXACT,
             )
         }
 
@@ -673,8 +682,8 @@ class ZeptoConnector(
         return spec.value.jsonPrimitive.intOrNull ?: defaultValue
     }
 
-    private fun readStringKnob(name: String, defaultValue: String): String {
-        val spec = httpClient.currentConfig.knobs[name] ?: return defaultValue
+    private fun readStringKnob(config: ProviderConfig, name: String, defaultValue: String): String {
+        val spec = config.knobs[name] ?: return defaultValue
         return spec.value.jsonPrimitive.contentOrNull?.takeIf { it.isNotBlank() } ?: defaultValue
     }
 

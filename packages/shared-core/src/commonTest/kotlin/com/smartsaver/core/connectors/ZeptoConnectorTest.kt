@@ -1,5 +1,6 @@
 package com.smartsaver.core.connectors
 
+import com.smartsaver.core.http.ChallengeRecovery
 import com.smartsaver.core.http.CookieBridge
 import com.smartsaver.core.http.ProviderHttpClient
 import com.smartsaver.core.model.AddressSyncMode
@@ -9,6 +10,7 @@ import com.smartsaver.core.model.CartTransferMode
 import com.smartsaver.core.model.DeepLinks
 import com.smartsaver.core.model.FeeSlabs
 import com.smartsaver.core.model.KnobSpec
+import com.smartsaver.core.model.MatchType
 import com.smartsaver.core.model.PlatformId
 import com.smartsaver.core.model.PreExistingCartPolicy
 import com.smartsaver.core.model.ProviderCapabilities
@@ -333,11 +335,15 @@ class ZeptoConnectorTest {
     fun http426TriggersSingleConfigRefreshAndRetries() = runRealTimeTest {
         var refreshCalls = 0
         var billCalls = 0
+        val observedAppVersions = mutableListOf<String?>()
+        val observedAppVersionSnake = mutableListOf<String?>()
         val bridge = FakeCookieBridge()
         val gate = ProviderSessionGate(warmSlots = WarmSlots(2), warmer = FakeWarmer())
 
-        val engine = MockEngine {
+        val engine = MockEngine { request ->
             billCalls += 1
+            observedAppVersions.add(request.headers["appVersion"])
+            observedAppVersionSnake.add(request.headers["app_version"])
             if (billCalls == 1) {
                 respond("""{"error":"upgrade"}""", HttpStatusCode.UpgradeRequired, jsonHeaders())
             } else {
@@ -379,6 +385,95 @@ class ZeptoConnectorTest {
         assertEquals(1, refreshCalls)
         assertEquals(2, billCalls)
         assertEquals(2L, client.currentConfig.publishSeq)
+        assertEquals(listOf<String?>("18.3.0", "18.4.0"), observedAppVersions)
+        assertEquals(listOf<String?>("18.3.0", "18.4.0"), observedAppVersionSnake)
+    }
+
+    @Test
+    fun http299ThrottlePausesSubsequentSearchUntilCooldownElapses() = runRealTimeTest {
+        var now = 1_000L
+        var searchCalls = 0
+        val bridge = FakeCookieBridge()
+        val gate = ProviderSessionGate(warmSlots = WarmSlots(2), warmer = FakeWarmer())
+        val engine = MockEngine {
+            searchCalls += 1
+            if (searchCalls == 1) {
+                respond("""{"error_code":"LOGIN_REQUIRED"}""", HttpStatusCode(299, "Throttled"), jsonHeaders())
+            } else {
+                respond(SEARCH_FIXTURE, HttpStatusCode.OK, jsonHeaders())
+            }
+        }
+
+        val config = zeptoConfig().copy(
+            authSignals = zeptoConfig().authSignals.copy(expiredBodySubstrings = emptyList()),
+            rateLimits = zeptoConfig().rateLimits.copy(challengeCooldownMs = 1L),
+        )
+        val client = ProviderHttpClient(
+            initialConfig = config,
+            httpClient = HttpClient(engine),
+            cookieBridge = bridge,
+            challengeRecovery = ChallengeRecovery(cooldownMs = 60_000L, nowMs = { now }),
+        )
+        val connector = ZeptoConnector(client, bridge, gate, nowMs = { now })
+        val ctx = StoreContext(PlatformId.ZEPTO, pin.addressId, darkStoreId = "store-9")
+
+        val first = connector.search("curd", ctx, pin)
+        assertTrue(first.isEmpty())
+        assertEquals(1, searchCalls)
+
+        val throttled = connector.search("curd", ctx, pin)
+        assertTrue(throttled.isEmpty())
+        assertEquals(1, searchCalls)
+
+        now += 60_001L
+        val afterCooldown = connector.search("curd", ctx, pin)
+        assertEquals(1, afterCooldown.size)
+        assertEquals(3, searchCalls)
+    }
+
+    @Test
+    fun fetchLiveBillMarksOutOfStockLineItemAsOos() = runRealTimeTest {
+        val bridge = FakeCookieBridge()
+        val gate = ProviderSessionGate(warmSlots = WarmSlots(2), warmer = FakeWarmer())
+        val oosBill = """
+            {
+              "itemTotalAmount": 4200,
+              "mrpTotalAmount": 4500,
+              "deliveryFee": 2500,
+              "toPay": 6700,
+              "fees": [{ "type": "DELIVERY_FEE", "amount": 2500 }],
+              "storeLevelCartProducts": [
+                {
+                  "cartProducts": [
+                    { "productVariantId": "pv-oos", "unitFinalSellingPrice": 4200, "outOfStock": true }
+                  ]
+                }
+              ]
+            }
+        """.trimIndent()
+        val engine = MockEngine { respond(oosBill, HttpStatusCode.OK, jsonHeaders()) }
+        val client = ProviderHttpClient(zeptoConfig(), HttpClient(engine), bridge)
+        val connector = ZeptoConnector(client, bridge, gate)
+        val quote = connector.fetchLiveBill(
+            listOf(
+                DesiredCartItem(
+                    catalogId = "pv-oos",
+                    title = "Sold Out Curd",
+                    quantity = 1,
+                    unitPricePaise = 4200L,
+                    mrpPaise = 4500L,
+                    cartHandle = ProviderCartHandle.Zepto("pv-oos", "sp-oos", "store-9"),
+                ),
+            ),
+            AccountPreferences(),
+            StoreContext(PlatformId.ZEPTO, pin.addressId, darkStoreId = "store-9"),
+            pin,
+        )
+
+        assertNotNull(quote)
+        assertEquals(QuoteStatus.PARTIAL_OOS, quote.status)
+        assertEquals(1, quote.missingItemsCount)
+        assertEquals(MatchType.OOS, quote.lineItems.single().matchType)
     }
 
     @Test
