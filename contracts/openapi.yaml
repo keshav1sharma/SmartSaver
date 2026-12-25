@@ -190,7 +190,7 @@ components:
         deep_links:
           type: object
           title: Deep Links
-      additionalProperties: true
+      additionalProperties: false
       type: object
       required:
       - schema_version

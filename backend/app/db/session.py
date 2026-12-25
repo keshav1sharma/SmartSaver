@@ -15,6 +15,10 @@ class Base(DeclarativeBase):
     pass
 
 
+_engine: AsyncEngine | None = None
+_session_factory: async_sessionmaker[AsyncSession] | None = None
+
+
 def create_engine_and_sessionmaker(
     database_url: str | None = None,
 ) -> tuple[AsyncEngine, async_sessionmaker[AsyncSession]]:
@@ -24,9 +28,22 @@ def create_engine_and_sessionmaker(
     return engine, session_factory
 
 
-_engine, _session_factory = create_engine_and_sessionmaker()
+def get_session_factory() -> async_sessionmaker[AsyncSession]:
+    global _engine, _session_factory
+    if _session_factory is None:
+        _engine, _session_factory = create_engine_and_sessionmaker()
+    return _session_factory
+
+
+async def dispose_engine() -> None:
+    global _engine, _session_factory
+    if _engine is not None:
+        await _engine.dispose()
+        _engine = None
+        _session_factory = None
 
 
 async def get_db_session() -> AsyncIterator[AsyncSession]:
-    async with _session_factory() as session:
+    session_factory = get_session_factory()
+    async with session_factory() as session:
         yield session

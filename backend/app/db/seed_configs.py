@@ -29,6 +29,19 @@ async def upsert_provider_config(session: AsyncSession, payload: dict[str, Any])
     min_client_version = str(payload["min_client_version"])
     enabled = bool(payload["enabled"])
 
+    max_seq_result = await session.execute(
+        select(func.max(ProviderConfig.publish_seq)).where(
+            ProviderConfig.platform_id == platform_id
+        )
+    )
+    existing_max_seq = max_seq_result.scalar_one_or_none()
+
+    if existing_max_seq is not None:
+        if publish_seq < existing_max_seq:
+            return "rejected_rollback"
+        if publish_seq == existing_max_seq:
+            return "skipped_existing"
+
     deep_links = payload.get("deep_links") or {}
     allowed_origins = list(payload.get("allowed_origins") or [])
     android_packages = list(deep_links.get("android_packages") or [])
@@ -58,19 +71,6 @@ async def upsert_provider_config(session: AsyncSession, payload: dict[str, Any])
         )
     )
     await session.execute(platform_stmt)
-
-    max_seq_result = await session.execute(
-        select(func.max(ProviderConfig.publish_seq)).where(
-            ProviderConfig.platform_id == platform_id
-        )
-    )
-    existing_max_seq = max_seq_result.scalar_one_or_none()
-
-    if existing_max_seq is not None:
-        if publish_seq < existing_max_seq:
-            return "rejected_rollback"
-        if publish_seq == existing_max_seq:
-            return "skipped_existing"
 
     session.add(
         ProviderConfig(

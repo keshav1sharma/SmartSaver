@@ -9,7 +9,7 @@ class HealthResponse(BaseModel):
 
 
 class ProviderConfigPayload(BaseModel):
-    model_config = ConfigDict(extra="allow")
+    model_config = ConfigDict(extra="forbid")
 
     schema_version: int
     platform_id: str

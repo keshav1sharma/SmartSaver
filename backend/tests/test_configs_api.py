@@ -142,17 +142,18 @@ async def test_seed_configs_idempotent_and_monotonic_publish_seq(
     first = await seed_configs_from_dir(db_session, seed_dir)
     assert first == {"inserted": 7, "skipped_existing": 0, "rejected_rollback": 0}
 
-    # Re-running with same publish_seq is idempotent
     second = await seed_configs_from_dir(db_session, seed_dir)
     assert second == {"inserted": 0, "skipped_existing": 7, "rejected_rollback": 0}
 
-    # Attempting to seed an older publish_seq is rejected without overwriting
-    rollback_outcome = await upsert_provider_config(
-        db_session, _make_provider_payload("zepto", publish_seq=3)
-    )
+    rollback_payload = _make_provider_payload("zepto", publish_seq=3)
+    rollback_payload["allowed_origins"] = ["https://evil.example.com"]
+    rollback_outcome = await upsert_provider_config(db_session, rollback_payload)
     assert rollback_outcome == "rejected_rollback"
 
-    # Seeding a newer publish_seq succeeds
+    zepto_platform = await db_session.get(Platform, "zepto")
+    assert zepto_platform is not None
+    assert zepto_platform.compiled_allowed_origins == ["https://zepto.example.com"]
+
     upgrade_outcome = await upsert_provider_config(
         db_session, _make_provider_payload("zepto", publish_seq=6)
     )
@@ -186,17 +187,14 @@ async def test_configs_list_and_etag_304(
     returned_ids = {cfg["platform_id"] for cfg in body["configs"]}
     assert returned_ids == set(PLATFORMS)
 
-    # Matching If-None-Match returns 304
     not_modified = await client.get("/v1/configs", headers={"If-None-Match": etag})
     assert not_modified.status_code == 304
     assert not_modified.headers.get("ETag") == etag
     assert not_modified.content == b""
 
-    # Stale If-None-Match returns 200
     stale = await client.get("/v1/configs", headers={"If-None-Match": 'W/"stale"'})
     assert stale.status_code == 200
 
-    # Advancing publish_seq changes ETag
     await upsert_provider_config(
         db_session, _make_provider_payload("blinkit", publish_seq=11)
     )
@@ -276,7 +274,6 @@ async def test_postgres_schema_indexes_and_pg_trgm(db_session: AsyncSession) -> 
     assert "ix_canonical_skus_blocking" in indexes
     assert "ix_canonical_skus_display_title_trgm" in indexes
 
-    # Verify M1 identity graph relations and pg_trgm similarity query
     db_session.add(Platform(id="blinkit", display_name="Blinkit"))
     db_session.add(Platform(id="zepto", display_name="Zepto"))
     product = CanonicalProduct(

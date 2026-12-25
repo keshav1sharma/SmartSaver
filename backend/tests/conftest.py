@@ -56,7 +56,6 @@ async def migrated_test_db() -> AsyncIterator[None]:
     os.environ["DATABASE_URL"] = TEST_DATABASE_URL
     get_settings.cache_clear()
 
-    # Run Alembic upgrade synchronously in a thread or via asyncio-friendly config
     import asyncio
 
     await asyncio.to_thread(command.upgrade, alembic_cfg, "head")
