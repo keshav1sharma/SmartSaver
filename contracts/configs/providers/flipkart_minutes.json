@@ -59,10 +59,10 @@
     "block_subresource_types": ["image", "font", "video", "audio"],
     "block_url_patterns": ["/sw.js"],
     "allow_navigation_schemes": ["https", "upi", "tez", "gpay", "phonepe", "paytmmp", "credpay", "bhim"],
-    "block_navigation_schemes": ["intent", "android-app"]
+    "block_navigation_schemes": ["intent", "android-app", "flipkart"]
   },
   "deep_links": {
-    "android_packages": ["com.flipkart.android"],
+    "android_packages": ["com.flipkart.minutes.android", "com.flipkart.android"],
     "ios_url_schemes": ["flipkart://"],
     "checkout_candidates": ["https://www.flipkart.com/viewcart?marketplace=HYPERLOCAL"],
     "app_home_url": "https://www.flipkart.com/flipkart-minutes-store?marketplace=HYPERLOCAL",

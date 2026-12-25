@@ -5,8 +5,7 @@
   "min_client_version": "1.0.0",
   "enabled": true,
   "allowed_origins": [
-    "https://blinkit.com",
-    "https://www.blinkit.com"
+    "https://blinkit.com"
   ],
   "capabilities": {
     "guest_search": true,
@@ -35,7 +34,7 @@
     "cartMutationDelayMs": { "value": 350, "type": "int", "min": 0, "max": 5000 }
   },
   "rate_limits": {
-    "max_concurrent_requests": 3,
+    "max_concurrent_requests": 2,
     "search_cooldown_ms": 60000,
     "challenge_cooldown_ms": 600000
   },
@@ -55,7 +54,7 @@
     "block_subresource_types": ["image", "font", "video", "audio"],
     "block_url_patterns": [],
     "allow_navigation_schemes": ["https", "upi", "tez", "gpay", "phonepe", "paytmmp", "credpay", "bhim"],
-    "block_navigation_schemes": ["intent", "android-app"]
+    "block_navigation_schemes": ["intent", "android-app", "blinkit"]
   },
   "deep_links": {
     "android_packages": ["com.grofers.customerapp"],

@@ -5,8 +5,7 @@
   "min_client_version": "1.0.0",
   "enabled": false,
   "allowed_origins": [
-    "https://www.amazon.in",
-    "https://amazon.in"
+    "https://www.amazon.in"
   ],
   "capabilities": {
     "guest_search": false,
@@ -56,7 +55,7 @@
     "block_subresource_types": ["image", "font", "video", "audio"],
     "block_url_patterns": [],
     "allow_navigation_schemes": ["https", "upi", "tez", "gpay", "phonepe", "paytmmp", "credpay", "bhim"],
-    "block_navigation_schemes": ["intent", "android-app"]
+    "block_navigation_schemes": ["intent", "android-app", "amazon"]
   },
   "deep_links": {
     "android_packages": ["in.amazon.mShop.android.shopping"],

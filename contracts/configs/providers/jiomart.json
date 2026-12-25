@@ -53,7 +53,7 @@
     "block_subresource_types": ["image", "font", "video", "audio"],
     "block_url_patterns": [],
     "allow_navigation_schemes": ["https", "upi", "tez", "gpay", "phonepe", "paytmmp", "credpay", "bhim"],
-    "block_navigation_schemes": ["intent", "android-app"]
+    "block_navigation_schemes": ["intent", "android-app", "jiomart"]
   },
   "deep_links": {
     "android_packages": ["com.jpl.jiomart"],

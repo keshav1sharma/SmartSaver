@@ -76,6 +76,12 @@ def url_origin(url: str) -> str:
     return f"{parsed.scheme}://{parsed.netloc}"
 
 
+def parse_version_tuple(raw: str) -> tuple[int, ...] | None:
+    if not re.fullmatch(r"\d+(?:\.\d+)*", raw):
+        return None
+    return tuple(int(part) for part in raw.split("."))
+
+
 def validate_config(
     config: dict,
     validator: Draft202012Validator,
@@ -137,10 +143,22 @@ def validate_config(
                 errors.append(
                     f"knob '{knob_name}' value '{knob['value']}' does not match pattern '{knob['pattern']}'"
                 )
-            if "min_floor" in knob and not compiled.fullmatch(knob["min_floor"]):
-                errors.append(
-                    f"knob '{knob_name}' min_floor '{knob['min_floor']}' does not match pattern '{knob['pattern']}'"
-                )
+            if "min_floor" in knob:
+                if not compiled.fullmatch(knob["min_floor"]):
+                    errors.append(
+                        f"knob '{knob_name}' min_floor '{knob['min_floor']}' does not match pattern '{knob['pattern']}'"
+                    )
+                else:
+                    val_ver = parse_version_tuple(knob["value"])
+                    floor_ver = parse_version_tuple(knob["min_floor"])
+                    if val_ver is not None and floor_ver is not None:
+                        width = max(len(val_ver), len(floor_ver))
+                        padded_val = val_ver + (0,) * (width - len(val_ver))
+                        padded_floor = floor_ver + (0,) * (width - len(floor_ver))
+                        if padded_val < padded_floor:
+                            errors.append(
+                                f"knob '{knob_name}' value '{knob['value']}' is below min_floor '{knob['min_floor']}'"
+                            )
 
     allow_schemes = set(config["webview_rules"]["allow_navigation_schemes"])
     missing_schemes = sorted(REQUIRED_NAV_SCHEMES - allow_schemes)
@@ -245,6 +263,10 @@ def run_self_test(validator: Draft202012Validator) -> int:
     bleed = copy.deepcopy(base_flipkart)
     bleed["auth_signals"]["expired_body_substrings"].append("LOGIN_REQUIRED")
     cases.append(("cross_store_error_bleed", bleed, "cross-store error string bleed"))
+
+    below_floor = copy.deepcopy(base_zepto)
+    below_floor["knobs"]["appVersion"]["value"] = "17.9.0"
+    cases.append(("below_min_floor_version", below_floor, "below min_floor"))
 
     failed = 0
     for name, payload, expected_substr in cases:
