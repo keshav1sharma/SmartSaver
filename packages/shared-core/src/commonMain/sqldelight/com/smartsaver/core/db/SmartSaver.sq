@@ -276,6 +276,9 @@ INSERT OR REPLACE INTO detected_order(
 selectDetectedOrdersForHandoff:
 SELECT * FROM detected_order WHERE handoff_id = ?;
 
+selectRecordedDetectedOrders:
+SELECT * FROM detected_order WHERE classification = 'recorded' ORDER BY detected_at DESC;
+
 -- cached_provider_config queries
 upsertCachedProviderConfig:
 INSERT OR REPLACE INTO cached_provider_config(
