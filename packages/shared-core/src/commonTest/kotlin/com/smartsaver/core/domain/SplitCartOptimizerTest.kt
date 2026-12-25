@@ -126,9 +126,6 @@ class SplitCartOptimizerTest {
         assertEquals(listOf(PlatformId.BLINKIT, PlatformId.ZEPTO), plan.legs.map { it.platformId })
         assertFalse(plan.verifiedLive)
         assertEquals(14, plan.maxEtaMinutes)
-        // Blinkit leg: 12000 + 2500 delivery + 400 handling = 14900
-        // Zepto leg: 21000 (free delivery >= 19900) + 500 handling = 21500
-        // Combined = 36400; best single is Zepto (18000 + 21000 + 500 = 39500)
         assertEquals(36400L, plan.combinedPayablePaise)
         assertEquals(3100L, plan.savingsVsBestSinglePaise)
         assertEquals(14900L, plan.legs[0].netPayablePaise)
@@ -343,6 +340,126 @@ class SplitCartOptimizerTest {
         assertFalse(plan.verifiedLive)
         assertEquals(20300L, plan.combinedPayablePaise)
         assertEquals(2700L, plan.savingsVsBestSinglePaise)
+    }
+
+    @Test
+    fun rejectsErrorLiveBillQuoteAndFallsBackToEstimate() = runTest {
+        val feeSlabs = FeeSlabs(5000L, 10000L, 0L, 0L, 0L, 0L)
+        val configs = mapOf(
+            PlatformId.BLINKIT to configFor(PlatformId.BLINKIT, CartTransferMode.SHARE_CART_DEEPLINK, feeSlabs),
+            PlatformId.ZEPTO to configFor(PlatformId.ZEPTO, CartTransferMode.LOCAL_STORAGE_PRELOAD, feeSlabs),
+        )
+
+        val failingBlinkit = RecordingSplitConnector(
+            platformId = PlatformId.BLINKIT,
+            liveBill = CartQuote(
+                platformId = PlatformId.BLINKIT,
+                status = QuoteStatus.ERROR,
+                quoteFreshness = QuoteFreshness.LIVE_CART_BILL,
+                netPayablePaise = 0L,
+                checkout = CartCheckoutInfo(true, AppHandoffSupport.DIRECT_CART),
+            ),
+        )
+        val healthyZepto = RecordingSplitConnector(
+            platformId = PlatformId.ZEPTO,
+            liveBill = CartQuote(
+                platformId = PlatformId.ZEPTO,
+                status = QuoteStatus.READY,
+                quoteFreshness = QuoteFreshness.LIVE_CART_BILL,
+                itemSubtotalPaise = 10000L,
+                netPayablePaise = 10000L,
+                checkout = CartCheckoutInfo(true, AppHandoffSupport.DIRECT_CART),
+            ),
+        )
+
+        val items = listOf(
+            itemWithOffers(
+                id = "a",
+                title = "Milk 1L",
+                offers = mapOf(
+                    PlatformId.BLINKIT to offer(PlatformId.BLINKIT, "bk-a", "Milk 1L", 10000L),
+                    PlatformId.ZEPTO to offer(PlatformId.ZEPTO, "zp-a", "Milk 1L", 13000L),
+                ),
+            ),
+            itemWithOffers(
+                id = "b",
+                title = "Bread",
+                offers = mapOf(
+                    PlatformId.BLINKIT to offer(PlatformId.BLINKIT, "bk-b", "Bread", 15000L),
+                    PlatformId.ZEPTO to offer(PlatformId.ZEPTO, "zp-b", "Bread", 10000L),
+                ),
+            ),
+        )
+
+        val optimizer = SplitCartOptimizer(
+            configsByPlatform = configs,
+            connectors = mapOf(
+                PlatformId.BLINKIT to failingBlinkit,
+                PlatformId.ZEPTO to healthyZepto,
+            ),
+        )
+        val plan = optimizer.optimize(
+            items = items,
+            candidatePlatforms = listOf(PlatformId.BLINKIT, PlatformId.ZEPTO),
+            storeContexts = mapOf(
+                PlatformId.BLINKIT to StoreContext(PlatformId.BLINKIT, "addr-1", etaMinutes = 10),
+                PlatformId.ZEPTO to StoreContext(PlatformId.ZEPTO, "addr-1", etaMinutes = 12),
+            ),
+            pin = pin,
+            verifyLiveLegs = true,
+        )
+
+        assertNotNull(plan)
+        assertFalse(plan.verifiedLive)
+        assertEquals(20000L, plan.combinedPayablePaise)
+        assertEquals(3000L, plan.savingsVsBestSinglePaise)
+    }
+
+    @Test
+    fun rejectsSplitThatDropsMoreItemsThanBestSingleStore() = runTest {
+        val feeSlabs = FeeSlabs(5000L, 10000L, 0L, 0L, 0L, 0L)
+        val configs = mapOf(
+            PlatformId.BLINKIT to configFor(PlatformId.BLINKIT, CartTransferMode.SHARE_CART_DEEPLINK, feeSlabs),
+            PlatformId.ZEPTO to configFor(PlatformId.ZEPTO, CartTransferMode.LOCAL_STORAGE_PRELOAD, feeSlabs),
+            PlatformId.INSTAMART to configFor(PlatformId.INSTAMART, CartTransferMode.SERVER_REST, feeSlabs),
+        )
+
+        val items = listOf(
+            itemWithOffers(
+                id = "a",
+                title = "Atta 5kg",
+                offers = mapOf(
+                    PlatformId.BLINKIT to offer(PlatformId.BLINKIT, "bk-a", "Atta 5kg", 20000L),
+                    PlatformId.ZEPTO to offer(PlatformId.ZEPTO, "zp-a", "Atta 5kg", 26000L),
+                    PlatformId.INSTAMART to offer(PlatformId.INSTAMART, "im-a", "Atta 5kg", 22000L),
+                ),
+            ),
+            itemWithOffers(
+                id = "b",
+                title = "Ghee 500ml",
+                offers = mapOf(
+                    PlatformId.BLINKIT to offer(PlatformId.BLINKIT, "bk-b", "Ghee 500ml", 30000L),
+                    PlatformId.ZEPTO to offer(PlatformId.ZEPTO, "zp-b", "Ghee 500ml", 24000L),
+                    PlatformId.INSTAMART to offer(PlatformId.INSTAMART, "im-b", "Ghee 500ml", 26000L),
+                ),
+            ),
+            itemWithOffers(
+                id = "c",
+                title = "Organic Honey 250g",
+                offers = mapOf(
+                    PlatformId.BLINKIT to offer(PlatformId.BLINKIT, "bk-c", "Organic Honey 250g", 18000L, inStock = false),
+                    PlatformId.ZEPTO to offer(PlatformId.ZEPTO, "zp-c", "Organic Honey 250g", 19000L, inStock = false),
+                    PlatformId.INSTAMART to offer(PlatformId.INSTAMART, "im-c", "Organic Honey 250g", 18000L, inStock = true),
+                ),
+            ),
+        )
+
+        val optimizer = SplitCartOptimizer(configsByPlatform = configs)
+        val plan = optimizer.optimize(items, listOf(PlatformId.BLINKIT, PlatformId.ZEPTO, PlatformId.INSTAMART))
+
+        assertNotNull(plan)
+        assertTrue(plan.legs.any { it.platformId == PlatformId.INSTAMART })
+        assertTrue(plan.blockerSubstitutes.isEmpty())
     }
 
     @Test

@@ -85,7 +85,7 @@ class SplitCartOptimizer(
             return null
         }
 
-        val bestSinglePayablePaise = resolveBestSingleStorePayablePaise(
+        val bestSingleBaseline = resolveBestSingleStoreBaseline(
             items = items,
             eligiblePlatforms = eligiblePlatforms,
             singleStoreQuotes = singleStoreQuotes,
@@ -103,8 +103,12 @@ class SplitCartOptimizer(
                     firstPlatform = first,
                     secondPlatform = second,
                     storeContexts = storeContexts,
-                    bestSinglePayablePaise = bestSinglePayablePaise,
+                    bestSinglePayablePaise = bestSingleBaseline.netPayablePaise,
                 ) ?: continue
+
+                if (candidate.blockerSubstitutes.size > bestSingleBaseline.missingItemsCount) {
+                    continue
+                }
 
                 if (candidate.savingsVsBestSinglePaise < minSavingsFloorPaise) {
                     continue
@@ -128,7 +132,7 @@ class SplitCartOptimizer(
             storeContexts = storeContexts,
             accountPreferences = accountPreferences,
             pin = pin,
-            bestSinglePayablePaise = bestSinglePayablePaise,
+            bestSinglePayablePaise = bestSingleBaseline.netPayablePaise,
         )
 
         return if (verifiedPlan.savingsVsBestSinglePaise >= minSavingsFloorPaise) {
@@ -296,7 +300,7 @@ class SplitCartOptimizer(
 
             val account = accountPreferences[leg.platformId] ?: AccountPreferences()
             val liveQuote = connector.fetchLiveBill(desiredItems, account, context, pin)
-            if (liveQuote != null) {
+            if (liveQuote != null && (liveQuote.status == QuoteStatus.READY || liveQuote.status == QuoteStatus.PARTIAL_OOS)) {
                 liveQuote
             } else {
                 allVerifiedLive = false
@@ -316,12 +320,17 @@ class SplitCartOptimizer(
         )
     }
 
-    private fun resolveBestSingleStorePayablePaise(
+    private data class SingleStoreBaseline(
+        val netPayablePaise: Long,
+        val missingItemsCount: Int,
+    )
+
+    private fun resolveBestSingleStoreBaseline(
         items: List<BasketItemSpec>,
         eligiblePlatforms: List<PlatformId>,
         singleStoreQuotes: Map<PlatformId, CartQuote>,
         storeContexts: Map<PlatformId, StoreContext>,
-    ): Long? {
+    ): SingleStoreBaseline? {
         val candidateQuotes = if (singleStoreQuotes.isNotEmpty()) {
             singleStoreQuotes.values.filter {
                 it.status == QuoteStatus.READY || it.status == QuoteStatus.PARTIAL_OOS
@@ -349,7 +358,7 @@ class SplitCartOptimizer(
         } else {
             candidateQuotes.minWithOrNull(compareBy({ it.missingItemsCount }, { it.netPayablePaise }))
         }
-        return bestQuote?.netPayablePaise
+        return bestQuote?.let { SingleStoreBaseline(it.netPayablePaise, it.missingItemsCount) }
     }
 
     private fun estimateLegQuote(

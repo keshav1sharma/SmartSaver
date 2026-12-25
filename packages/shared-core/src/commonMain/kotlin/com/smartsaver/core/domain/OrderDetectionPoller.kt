@@ -155,8 +155,38 @@ class SqlDelightOrderDetectionStore(
         )
     }
 
-    override fun getRecordedOrders(): List<DetectedOrderRecord> =
-        emptyList()
+    override fun getRecordedOrders(): List<DetectedOrderRecord> {
+        val snapshotItemsCache = mutableMapOf<String, List<OrderItemSnapshot>>()
+        return database.smartSaverQueries.selectRecordedDetectedOrders()
+            .executeAsList()
+            .mapNotNull { row ->
+                val platformId = PlatformId.fromWireName(row.platform_id) ?: return@mapNotNull null
+                val classification = OrderClassification.fromWireName(row.classification) ?: return@mapNotNull null
+                val items = row.handoff_id?.let { handoffId ->
+                    snapshotItemsCache.getOrPut(handoffId) {
+                        getHandoff(handoffId)?.let { handoff ->
+                            try {
+                                json.decodeFromString<HandoffLaneSnapshot>(handoff.handoffLaneSnapshotJson).items
+                            } catch (_: Throwable) {
+                                emptyList()
+                            }
+                        } ?: emptyList()
+                    }
+                } ?: emptyList()
+                DetectedOrderRecord(
+                    id = row.id,
+                    handoffId = row.handoff_id,
+                    platformId = platformId,
+                    externalOrderId = row.external_order_id,
+                    classification = classification,
+                    valueCoverageRatio = row.value_coverage_ratio,
+                    paidPaise = row.paid_paise,
+                    estimatedSavingsPaise = row.estimated_savings_paise,
+                    detectedAtEpochMs = row.detected_at,
+                    items = items,
+                )
+            }
+    }
 
     fun getDetectedOrdersForHandoff(handoffId: String): List<DetectedOrderRecord> {
         val handoffSnapshotItems = getHandoff(handoffId)?.let { handoff ->
@@ -351,7 +381,7 @@ class OrderDetectionPoller(
         expectedItems: List<OrderItemSnapshot>,
         actualItems: List<OrderItemSnapshot>,
     ): Double {
-        if (expectedItems.isEmpty()) return 1.0
+        if (expectedItems.isEmpty()) return 0.0
         val expectedTotal = expectedItems.sumOf { it.unitPricePaise * it.quantity }
         if (expectedTotal <= 0L) return 0.0
 
