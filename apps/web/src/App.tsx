@@ -133,6 +133,7 @@ export function App() {
           <BasketView
             basket={basket}
             configsByStore={configsByStore}
+            locality={locality}
             onIncrementItem={(productId) =>
               dispatchBasket({ type: "INCREMENT_ITEM", productId })
             }
