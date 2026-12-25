@@ -704,5 +704,4 @@ class ZeptoConnector(
     }
 }
 
-private fun JsonElement.asObjectOrNull(): JsonObject? = this as? JsonObject
-private fun JsonElement.asArrayOrNull(): JsonArray? = this as? JsonArray
+
