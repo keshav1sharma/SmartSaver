@@ -247,6 +247,9 @@ INSERT OR REPLACE INTO shadow_cart_ledger(
 selectShadowCartLedger:
 SELECT * FROM shadow_cart_ledger WHERE basket_id = ? AND platform_id = ?;
 
+selectPendingShadowCartLedgers:
+SELECT * FROM shadow_cart_ledger WHERE state IN ('syncing', 'pending_revert');
+
 -- order detection queries
 upsertOrderDetectionHandoff:
 INSERT INTO order_detection_handoff(

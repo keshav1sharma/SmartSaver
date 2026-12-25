@@ -561,8 +561,6 @@ class BlinkitConnector(
     }
 }
 
-private fun JsonElement.asObjectOrNull(): JsonObject? = this as? JsonObject
-private fun JsonElement.asArrayOrNull(): JsonArray? = this as? JsonArray
 
 private fun parseRupeesToPaise(element: JsonElement?): Long? {
     val primitive = element as? JsonPrimitive ?: return null
