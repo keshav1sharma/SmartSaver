@@ -180,16 +180,20 @@ class BasketComparisonUseCase(
         for (item in items) {
             val knownOffer = item.knownOffersByPlatform[platformId]
             if (knownOffer != null) {
-                desiredItems.add(
-                    DesiredCartItem(
-                        catalogId = knownOffer.catalogId,
-                        title = knownOffer.title,
-                        quantity = item.quantity,
-                        unitPricePaise = knownOffer.pricePaise,
-                        mrpPaise = knownOffer.mrpPaise,
-                        cartHandle = knownOffer.cartHandle,
-                    ),
-                )
+                if (knownOffer.inStock) {
+                    desiredItems.add(
+                        DesiredCartItem(
+                            catalogId = knownOffer.catalogId,
+                            title = knownOffer.title,
+                            quantity = item.quantity,
+                            unitPricePaise = knownOffer.pricePaise,
+                            mrpPaise = knownOffer.mrpPaise,
+                            cartHandle = knownOffer.cartHandle,
+                        ),
+                    )
+                } else {
+                    missingCount++
+                }
                 continue
             }
 
@@ -250,7 +254,7 @@ class BasketComparisonUseCase(
                 }
                 return liveQuote.copy(
                     status = effectiveStatus,
-                    missingItemsCount = maxOf(liveQuote.missingItemsCount, missingCount),
+                    missingItemsCount = liveQuote.missingItemsCount + missingCount,
                     freeDeliveryThresholdPaise = threshold,
                     amountToFreeDeliveryPaise = amountToFree,
                 )

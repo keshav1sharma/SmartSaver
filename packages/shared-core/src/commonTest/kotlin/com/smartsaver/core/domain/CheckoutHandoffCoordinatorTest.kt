@@ -139,6 +139,40 @@ class CheckoutHandoffCoordinatorTest {
     }
 
     @Test
+    fun excludesDisallowedShareCartDeeplinkSchemesAndOrigins() {
+        val config = configFor(
+            platformId = PlatformId.BLINKIT,
+            origin = "https://blinkit.com",
+            cartTransferMode = CartTransferMode.SHARE_CART_DEEPLINK,
+            handoffSupport = AppHandoffSupport.DIRECT_CART,
+            fallbackUrl = "https://blinkit.com/cart",
+        )
+        listOf("javascript:alert(1)", "intent://evil/#Intent;end", "https://evil.example/share/1").forEach { badLink ->
+            val coordinator = CheckoutHandoffCoordinator(
+                connectors = mapOf(
+                    PlatformId.BLINKIT to StubHandoffConnector(
+                        CheckoutHandoffDescriptor(
+                            platformId = PlatformId.BLINKIT,
+                            checkoutUrl = "https://blinkit.com/cart",
+                            appHandoffSupport = AppHandoffSupport.DIRECT_CART,
+                            shareCartDeeplink = badLink,
+                        ),
+                    ),
+                ),
+                configsByPlatform = mapOf(PlatformId.BLINKIT to config),
+            )
+            val result = coordinator.buildHandoff(
+                PlatformId.BLINKIT,
+                CheckoutSyncResult(synced = true),
+                StoreContext(PlatformId.BLINKIT, "addr-1"),
+                CheckoutHandoffMode.MODE_B_NATIVE_APP,
+            )
+            assertIs<CheckoutHandoffResult.NativeReady>(result)
+            assertTrue(badLink !in result.payload.launchCandidates)
+        }
+    }
+
+    @Test
     fun rejectsNonAllowlistedCheckoutUrl() {
         val config = configFor(
             platformId = PlatformId.BLINKIT,

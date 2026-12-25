@@ -155,6 +155,92 @@ class BasketComparisonUseCaseTest {
     }
 
     @Test
+    fun excludesOutOfStockKnownOffersAndSumsMissingItemCounts() = runTest {
+        val blinkitConnector = RecordingComparisonConnector(
+            platformId = PlatformId.BLINKIT,
+            liveBill = CartQuote(
+                platformId = PlatformId.BLINKIT,
+                status = QuoteStatus.READY,
+                quoteFreshness = QuoteFreshness.LIVE_CART_BILL,
+                itemSubtotalPaise = 5000L,
+                mrpTotalPaise = 5500L,
+                missingItemsCount = 1,
+                netPayablePaise = 5000L,
+                checkout = CartCheckoutInfo(true, AppHandoffSupport.DIRECT_CART),
+            ),
+        )
+        val useCase = BasketComparisonUseCase(
+            connectors = mapOf(PlatformId.BLINKIT to blinkitConnector),
+            configsByPlatform = mapOf(
+                PlatformId.BLINKIT to configFor(
+                    PlatformId.BLINKIT,
+                    CartTransferMode.SHARE_CART_DEEPLINK,
+                    FeeSlabs(9900, 19900, 2500, 9900, 1500, 400),
+                ),
+            ),
+            matchClient = object : MatchServiceClient {
+                override suspend fun cluster(
+                    query: String,
+                    itemsByPlatform: Map<PlatformId, List<AnonymizedMatchItem>>,
+                ): MatchClusterOutcome = MatchClusterOutcome(emptyList(), MatchFreshness.UNMERGED_LOCAL)
+
+                override suspend fun resolve(
+                    targetPlatforms: List<PlatformId>,
+                    items: List<ResolveItemRequest>,
+                ): List<ResolveItemOutcome> = emptyList()
+            },
+        )
+
+        val inStockItem = BasketItemSpec(
+            catalogId = "bk-in",
+            sourcePlatformId = PlatformId.BLINKIT,
+            title = "Milk",
+            quantity = 1,
+            unitPricePaise = 5000L,
+            mrpPaise = 5500L,
+            knownOffersByPlatform = mapOf(
+                PlatformId.BLINKIT to StoreOffer(
+                    platformId = PlatformId.BLINKIT,
+                    catalogId = "bk-in",
+                    title = "Milk",
+                    pricePaise = 5000L,
+                    mrpPaise = 5500L,
+                    inStock = true,
+                    cartHandle = ProviderCartHandle.Simple("bk-in"),
+                ),
+            ),
+        )
+        val oosItem = BasketItemSpec(
+            catalogId = "bk-oos",
+            sourcePlatformId = PlatformId.BLINKIT,
+            title = "Eggs",
+            quantity = 1,
+            unitPricePaise = 7000L,
+            mrpPaise = 7500L,
+            knownOffersByPlatform = mapOf(
+                PlatformId.BLINKIT to StoreOffer(
+                    platformId = PlatformId.BLINKIT,
+                    catalogId = "bk-oos",
+                    title = "Eggs",
+                    pricePaise = 7000L,
+                    mrpPaise = 7500L,
+                    inStock = false,
+                    cartHandle = ProviderCartHandle.Simple("bk-oos"),
+                ),
+            ),
+        )
+
+        val result = useCase.compare(
+            items = listOf(inStockItem, oosItem),
+            pin = pin,
+            storeContexts = mapOf(PlatformId.BLINKIT to StoreContext(PlatformId.BLINKIT, "addr-1")),
+        )
+        val quote = requireNotNull(result.quotesByPlatform[PlatformId.BLINKIT])
+        assertEquals(QuoteStatus.PARTIAL_OOS, quote.status)
+        assertEquals(2, quote.missingItemsCount)
+    }
+
+    @Test
     fun returnsPartialQuotesWhenOneStoreTimesOut() = runTest {
         val fastConnector = RecordingComparisonConnector(
             platformId = PlatformId.BBNOW,

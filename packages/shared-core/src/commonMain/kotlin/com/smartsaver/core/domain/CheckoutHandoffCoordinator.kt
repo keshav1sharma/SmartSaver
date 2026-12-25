@@ -117,9 +117,11 @@ class CheckoutHandoffCoordinator(
         }
         val candidates = buildList {
             descriptor.shareCartDeeplink?.takeIf { it.isNotBlank() }?.let { shareUrl ->
-                if (!shareUrl.startsWith("http", ignoreCase = true) ||
-                    CompiledAllowlists.isOriginAllowed(platformId, shareUrl)
-                ) {
+                val isAllowedShareUrl = CompiledAllowlists.isOriginAllowed(platformId, shareUrl) ||
+                    deepLinks.iosUrlSchemes.any { scheme ->
+                        shareUrl.startsWith(scheme, ignoreCase = true)
+                    }
+                if (isAllowedShareUrl) {
                     add(shareUrl)
                 }
             }
