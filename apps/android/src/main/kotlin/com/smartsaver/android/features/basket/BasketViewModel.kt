@@ -1,13 +1,16 @@
 package com.smartsaver.android.features.basket
 
+import com.smartsaver.android.data.StoreCatalog
 import com.smartsaver.core.connectors.AccountPreferences
 import com.smartsaver.core.connectors.DeliveryPin
 import com.smartsaver.core.connectors.StoreContext
 import com.smartsaver.core.domain.BasketComparisonUseCase
 import com.smartsaver.core.domain.BasketItemSpec
+import com.smartsaver.core.domain.SplitCartOptimizer
 import com.smartsaver.core.domain.UnifiedProductCard
 import com.smartsaver.core.model.CartQuote
 import com.smartsaver.core.model.PlatformId
+import com.smartsaver.core.model.SplitCartPlan
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -19,6 +22,7 @@ import kotlinx.coroutines.launch
 data class BasketUiState(
     val items: List<BasketItemSpec> = emptyList(),
     val rankedQuotes: List<CartQuote> = emptyList(),
+    val splitCartPlan: SplitCartPlan? = null,
     val failedStores: Map<PlatformId, String> = emptyMap(),
     val isComparing: Boolean = false,
     val expandedQuoteStore: PlatformId? = null,
@@ -39,6 +43,7 @@ class BasketViewModel(
     private val accountPreferencesProvider: () -> Map<PlatformId, AccountPreferences>,
     private val demoModeProvider: () -> Boolean,
     private val scope: CoroutineScope,
+    private val splitCartOptimizer: SplitCartOptimizer? = null,
 ) {
     private val _uiState = MutableStateFlow(BasketUiState())
     val uiState: StateFlow<BasketUiState> = _uiState.asStateFlow()
@@ -109,6 +114,7 @@ class BasketViewModel(
             state.copy(
                 items = updated,
                 rankedQuotes = if (updated.isEmpty()) emptyList() else state.rankedQuotes,
+                splitCartPlan = if (updated.size < 2) null else state.splitCartPlan,
                 statusBanner = null,
             )
         }
@@ -147,22 +153,41 @@ class BasketViewModel(
     fun refreshComparison() {
         val currentItems = _uiState.value.items
         if (currentItems.isEmpty()) {
-            _uiState.update { it.copy(rankedQuotes = emptyList(), failedStores = emptyMap(), isComparing = false) }
+            _uiState.update {
+                it.copy(
+                    rankedQuotes = emptyList(),
+                    splitCartPlan = null,
+                    failedStores = emptyMap(),
+                    isComparing = false,
+                )
+            }
             return
         }
 
         compareJob?.cancel()
         compareJob = scope.launch {
             _uiState.update { it.copy(isComparing = true) }
+            val contexts = storeContextsProvider()
+            val accounts = accountPreferencesProvider()
+            val pin = pinProvider()
             val result = comparisonUseCaseFactory(demoModeProvider()).compare(
                 items = currentItems,
-                pin = pinProvider(),
-                storeContexts = storeContextsProvider(),
-                accountPreferences = accountPreferencesProvider(),
+                pin = pin,
+                storeContexts = contexts,
+                accountPreferences = accounts,
+            )
+            val splitPlan = splitCartOptimizer?.optimize(
+                items = currentItems,
+                candidatePlatforms = StoreCatalog.activeM1Platforms,
+                singleStoreQuotes = result.rankedQuotes.associateBy { it.platformId },
+                storeContexts = contexts,
+                accountPreferences = accounts,
+                pin = pin,
             )
             _uiState.update {
                 it.copy(
                     rankedQuotes = result.rankedQuotes,
+                    splitCartPlan = splitPlan,
                     failedStores = result.timedOutOrFailedPlatforms,
                     isComparing = false,
                 )

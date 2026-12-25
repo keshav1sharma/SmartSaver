@@ -7,6 +7,7 @@ import com.smartsaver.android.data.StoreCatalog
 import com.smartsaver.core.connectors.StoreContext
 import com.smartsaver.core.connectors.StoreOffer
 import com.smartsaver.core.domain.BasketComparisonUseCase
+import com.smartsaver.core.domain.SplitCartOptimizer
 import com.smartsaver.core.domain.UnifiedProductCard
 import com.smartsaver.core.domain.UnifiedProductOffer
 import com.smartsaver.core.model.MatchType
@@ -118,5 +119,108 @@ class BasketViewModelTest {
         vm.markOrderedAndClear()
         assertTrue(vm.uiState.value.items.isEmpty())
         assertNotNull(vm.uiState.value.statusBanner)
+    }
+
+    @Test
+    fun computesSplitCartRecommendationWhenSavingsExceedTenRupees() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val scope = TestScope(dispatcher)
+        val pin = IndianLocalities.defaultPin
+        val contexts = StoreCatalog.activeM1Platforms.associateWith {
+            StoreContext(platformId = it, addressId = pin.addressId, isServiceable = true, etaMinutes = 10)
+        }
+        val connectors = StoreCatalog.activeM1Platforms.associateWith { DemoCatalogConnector(it) }
+        val vm = BasketViewModel(
+            comparisonUseCaseFactory = {
+                BasketComparisonUseCase(
+                    connectors = connectors,
+                    configsByPlatform = StoreCatalog.defaultConfigs,
+                    matchClient = DemoMatchServiceClient(),
+                )
+            },
+            pinProvider = { pin },
+            storeContextsProvider = { contexts },
+            accountPreferencesProvider = { emptyMap() },
+            demoModeProvider = { true },
+            scope = scope,
+            splitCartOptimizer = SplitCartOptimizer(configsByPlatform = StoreCatalog.defaultConfigs),
+        )
+
+        val itemACard = UnifiedProductCard(
+            canonicalSkuId = "premium-ghee-1l",
+            displayTitle = "A2 Cow Ghee",
+            packSummary = "1 L",
+            offers = listOf(
+                UnifiedProductOffer(
+                    offer = StoreOffer(
+                        platformId = PlatformId.BLINKIT,
+                        catalogId = "blinkit:premium-ghee-1l",
+                        title = "A2 Cow Ghee",
+                        packText = "1 L",
+                        pricePaise = 40_000L,
+                        mrpPaise = 60_000L,
+                        inStock = true,
+                        cartHandle = ProviderCartHandle.Simple("blk-ghee"),
+                    ),
+                    matchType = MatchType.EXACT,
+                ),
+                UnifiedProductOffer(
+                    offer = StoreOffer(
+                        platformId = PlatformId.ZEPTO,
+                        catalogId = "zepto:premium-ghee-1l",
+                        title = "A2 Cow Ghee",
+                        packText = "1 L",
+                        pricePaise = 52_000L,
+                        mrpPaise = 60_000L,
+                        inStock = true,
+                        cartHandle = ProviderCartHandle.Zepto("vg", "spg", "s"),
+                    ),
+                    matchType = MatchType.EXACT,
+                ),
+            ),
+        )
+
+        val itemBCard = UnifiedProductCard(
+            canonicalSkuId = "basmati-rice-5kg",
+            displayTitle = "Royal Basmati Rice",
+            packSummary = "5 kg",
+            offers = listOf(
+                UnifiedProductOffer(
+                    offer = StoreOffer(
+                        platformId = PlatformId.BLINKIT,
+                        catalogId = "blinkit:basmati-rice-5kg",
+                        title = "Royal Basmati Rice",
+                        packText = "5 kg",
+                        pricePaise = 50_000L,
+                        mrpPaise = 60_000L,
+                        inStock = true,
+                        cartHandle = ProviderCartHandle.Simple("blk-rice"),
+                    ),
+                    matchType = MatchType.EXACT,
+                ),
+                UnifiedProductOffer(
+                    offer = StoreOffer(
+                        platformId = PlatformId.ZEPTO,
+                        catalogId = "zepto:basmati-rice-5kg",
+                        title = "Royal Basmati Rice",
+                        packText = "5 kg",
+                        pricePaise = 38_000L,
+                        mrpPaise = 60_000L,
+                        inStock = true,
+                        cartHandle = ProviderCartHandle.Zepto("vr", "spr", "s"),
+                    ),
+                    matchType = MatchType.EXACT,
+                ),
+            ),
+        )
+
+        vm.addProduct(itemACard)
+        vm.addProduct(itemBCard)
+        advanceUntilIdle()
+
+        val plan = vm.uiState.value.splitCartPlan
+        assertNotNull(plan)
+        assertEquals(2, plan.legs.size)
+        assertTrue(plan.savingsVsBestSinglePaise >= SplitCartOptimizer.DEFAULT_MIN_SAVINGS_FLOOR_PAISE)
     }
 }
