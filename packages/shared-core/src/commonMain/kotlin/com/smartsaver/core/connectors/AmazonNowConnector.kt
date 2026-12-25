@@ -180,22 +180,25 @@ class AmazonNowConnector(
     ): List<PreExistingCartItem> {
         if (!hasAuthCookie()) return emptyList()
         return try {
-            val brandId = brandIdKnob()
-            val csrf = ensureTezCsrf()
-            val body = buildJsonObject {
-                put("brandId", brandId)
-            }.toString()
-            val response = executeWithTezCsrfRetry(csrf) { token ->
-                httpClient.post(
-                    url = "$ORIGIN/tez/order/getcart?brandId=$brandId",
-                    body = body,
-                    headers = writeHeaders(token),
-                )
-            }
-            parseExistingCart(response.body, context.darkStoreId)
+            readExistingCartInternal(context)
         } catch (_: ProviderHttpException.SessionExpired) {
             emptyList()
         }
+    }
+
+    private suspend fun readExistingCartInternal(context: StoreContext): List<PreExistingCartItem> {
+        val brandId = brandIdKnob()
+        val body = buildJsonObject {
+            put("brandId", brandId)
+        }.toString()
+        val response = executeWithTezCsrfRetry { token ->
+            httpClient.post(
+                url = "$ORIGIN/tez/order/getcart?brandId=$brandId",
+                body = body,
+                headers = writeHeaders(token),
+            )
+        }
+        return parseExistingCart(response.body, context.darkStoreId)
     }
 
     override suspend fun syncCheckoutCart(
@@ -223,8 +226,7 @@ class AmazonNowConnector(
         return try {
             sessionGate.ensureWarmed(platformId, activeWarmMode(), ORIGIN)
             val brandId = brandIdKnob()
-            val csrf = ensureTezCsrf()
-            val existingItems = readExistingCart(context, pin)
+            val existingItems = readExistingCartInternal(context)
             val existingByAsin = existingItems.associateBy { it.catalogId }
 
             val desiredByAsin = linkedMapOf<String, Pair<DesiredCartItem, ProviderCartHandle.AmazonNow>>()
@@ -248,7 +250,7 @@ class AmazonNowConnector(
                     if (existing.catalogId !in desiredByAsin && existing.quantity > 0) {
                         val handle = existing.cartHandle as? ProviderCartHandle.AmazonNow ?: continue
                         if (didMutate && delayMs > 0L) delayFn(delayMs)
-                        postAtc(brandId, csrf, handle.asin, handle.offerId, handle.storeId, quantity = 0)
+                        postAtc(brandId, handle.asin, handle.offerId, handle.storeId, quantity = 0)
                         mutations.add(MirroredMutation(handle.asin, handle.offerId, handle.storeId, existing.quantity, 0))
                         didMutate = true
                     }
@@ -265,7 +267,7 @@ class AmazonNowConnector(
                 if (targetQty == currentQty) continue
 
                 if (didMutate && delayMs > 0L) delayFn(delayMs)
-                postAtc(brandId, csrf, handle.asin, handle.offerId, handle.storeId, quantity = targetQty)
+                postAtc(brandId, handle.asin, handle.offerId, handle.storeId, quantity = targetQty)
                 mutations.add(MirroredMutation(handle.asin, handle.offerId, handle.storeId, currentQty, targetQty))
                 didMutate = true
             }
@@ -273,7 +275,7 @@ class AmazonNowConnector(
             val purchaseBody = buildJsonObject {
                 put("brandId", brandId)
             }.toString()
-            val purchaseResp = executeWithTezCsrfRetry(csrf) { token ->
+            val purchaseResp = executeWithTezCsrfRetry { token ->
                 httpClient.post(
                     url = "$ORIGIN/tez/order/createPurchase?brandId=$brandId",
                     body = purchaseBody,
@@ -319,11 +321,10 @@ class AmazonNowConnector(
         if (mutations.isEmpty()) return true
 
         val brandId = brandIdKnob()
-        val csrf = ensureTezCsrf()
         val delayMs = knobLong("cartMutationDelayMs", DEFAULT_MUTATION_DELAY_MS).coerceIn(0L, 5_000L)
         for ((idx, mutation) in mutations.reversed().withIndex()) {
             if (idx > 0 && delayMs > 0L) delayFn(delayMs)
-            postAtc(brandId, csrf, mutation.asin, mutation.offerId, mutation.storeId, quantity = mutation.previousQuantity)
+            postAtc(brandId, mutation.asin, mutation.offerId, mutation.storeId, quantity = mutation.previousQuantity)
         }
         return true
     }
@@ -394,9 +395,9 @@ class AmazonNowConnector(
     }
 
     private suspend fun executeWithTezCsrfRetry(
-        initialCsrf: String,
         call: suspend (String) -> com.smartsaver.core.http.ProviderHttpResponse,
     ): com.smartsaver.core.http.ProviderHttpResponse {
+        val initialCsrf = ensureTezCsrf()
         val first = call(initialCsrf)
         if (first.statusCode !in setOf(400, 412, 419)) {
             return first
@@ -472,7 +473,6 @@ class AmazonNowConnector(
 
     private suspend fun postAtc(
         brandId: String,
-        csrf: String,
         asin: String,
         offerId: String,
         storeId: String,
@@ -487,7 +487,7 @@ class AmazonNowConnector(
             put("quantity", quantity)
             put("initiatePurchase", false)
         }.toString()
-        executeWithTezCsrfRetry(csrf) { token ->
+        executeWithTezCsrfRetry { token ->
             httpClient.post(
                 url = "$ORIGIN/tez/order/atc?brandId=$brandId",
                 body = body,

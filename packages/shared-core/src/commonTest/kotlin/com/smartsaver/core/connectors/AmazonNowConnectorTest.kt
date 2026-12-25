@@ -375,4 +375,153 @@ class AmazonNowConnectorTest {
         assertEquals(2500L, quote.fees.deliveryPaise)
         assertEquals(8100L, quote.netPayablePaise)
     }
+
+    @Test
+    fun glowFallbackSetsGuidedWebViewMetadataAndSyncAbortsOnExpiredSession() = runTest {
+        val cookieBridge = InMemoryCookieBridge(mutableMapOf("at-acbin" to "Atza|token"))
+        val client = mockHttpClient { request ->
+            val path = request.url.encodedPath
+            when {
+                path.endsWith("/tez/browse/csrf") -> respond(
+                    content = """{"data":{"CSRFToken":"tez-csrf-1"}}""",
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType to listOf("application/json")),
+                )
+                path.endsWith("/glow/get-location-label") -> respond(
+                    content = """{"validationToken":"glow-1","customerIntent":{"addressId":"old-addr","zipCode":"560099"}}""",
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType to listOf("application/json")),
+                )
+                path.endsWith("/glow/get-address-selections-view-model") -> respond(
+                    content = """{"csrfToken":"glow-2","addressSection":{"addressList":[{"addressId":"other-addr","postalCode":"110001"}]}}""",
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType to listOf("application/json")),
+                )
+                path.endsWith("/tez/order/validateLocation") -> respond(
+                    content = """{"data":{"isServiceable":true}}""",
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType to listOf("application/json")),
+                )
+                path.endsWith("/tez/browse/storefront") -> respond(
+                    content = """{"data":{"metadata":{"stores":[{"storeId":"AMZN_STORE_1"}]}}}""",
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType to listOf("application/json")),
+                )
+                path.endsWith("/tez/order/getPreOrderETA") -> respond(
+                    content = """{"data":{"preOrderETAResponse":{"constraints":[{"relativeMinEtaInSeconds":600}]}}}""",
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType to listOf("application/json")),
+                )
+                else -> respond("{}", HttpStatusCode.NotFound)
+            }
+        }
+
+        val connector = AmazonNowConnector(
+            httpClient = ProviderHttpClient(amazonConfig(), client, cookieBridge),
+            sessionGate = ProviderSessionGate(warmer = RecordingWarmer()),
+            cookieBridge = cookieBridge,
+        )
+
+        val ctx = connector.checkServiceabilityAndEta(samplePin)
+        assertEquals("guided_webview", ctx.providerMetadata["address_sync_fallback"])
+        assertEquals("https://www.amazon.in/a/addresses", ctx.providerMetadata["guided_address_url"])
+
+        val expiredClient = mockHttpClient { request ->
+            val path = request.url.encodedPath
+            when {
+                path.endsWith("/tez/browse/csrf") -> respond(
+                    content = """{"data":{"CSRFToken":"tez-csrf-1"}}""",
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType to listOf("application/json")),
+                )
+                else -> respond(
+                    content = "<!DOCTYPE html><html><body>Sign in to Amazon to continue</body></html>",
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType to listOf("text/html")),
+                )
+            }
+        }
+        val expiredConnector = AmazonNowConnector(
+            httpClient = ProviderHttpClient(amazonConfig(), expiredClient, cookieBridge),
+            sessionGate = ProviderSessionGate(warmer = RecordingWarmer()),
+            cookieBridge = cookieBridge,
+        )
+        val desired = listOf(
+            DesiredCartItem(
+                catalogId = "B0AMUL500",
+                title = "Amul Taaza Milk",
+                quantity = 1,
+                unitPricePaise = 2800L,
+                mrpPaise = 3000L,
+                cartHandle = ProviderCartHandle.AmazonNow("B0AMUL500", "OFFER_1", "AMZN_STORE_1"),
+            ),
+        )
+        val syncResult = expiredConnector.syncCheckoutCart(desired, PreExistingCartPolicy.REPLACED, null, ctx, samplePin)
+        assertFalse(syncResult.synced)
+        assertEquals("Amazon Now session expired", syncResult.errorMessage)
+    }
+
+    @Test
+    fun replacedPolicyRemovesPreExistingItemsAndRevertShadowCartRestores() = runTest {
+        val cookieBridge = InMemoryCookieBridge(mutableMapOf("at-acbin" to "Atza|token"))
+        val atcPayloads = mutableListOf<String>()
+
+        val client = mockHttpClient { request ->
+            val path = request.url.encodedPath
+            when {
+                path.endsWith("/tez/browse/csrf") -> respond(
+                    content = """{"data":{"CSRFToken":"tez-csrf-1"}}""",
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType to listOf("application/json")),
+                )
+                path.endsWith("/tez/order/getcart") -> respond(
+                    content = """{"data":{"cartResponse":{"cartItems":[{"asin":"OLD_ASIN","offerId":"OLD_OFFER","storeId":"AMZN_STORE_1","title":"Old Item","quantity":1}]}}}""",
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType to listOf("application/json")),
+                )
+                path.endsWith("/tez/order/atc") -> {
+                    atcPayloads.add((request.body as? io.ktor.http.content.TextContent)?.text.orEmpty())
+                    respond(
+                        content = """{"statusList":[{"status":"SUCCESS"}]}""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType to listOf("application/json")),
+                    )
+                }
+                path.endsWith("/tez/order/createPurchase") -> respond(
+                    content = """{"data":{"purchaseResponse":{"billSummary":{"lineItems":[{"type":"ourPrice","amount":28.0},{"type":"grandTotal","amount":28.0}]}}}}""",
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType to listOf("application/json")),
+                )
+                else -> respond("{}", HttpStatusCode.NotFound)
+            }
+        }
+
+        val connector = AmazonNowConnector(
+            httpClient = ProviderHttpClient(amazonConfig(), client, cookieBridge),
+            sessionGate = ProviderSessionGate(warmer = RecordingWarmer()),
+            cookieBridge = cookieBridge,
+        )
+        val ctx = StoreContext(PlatformId.AMAZON_NOW, samplePin.addressId, darkStoreId = "AMZN_STORE_1")
+        val desired = listOf(
+            DesiredCartItem(
+                catalogId = "B0AMUL500",
+                title = "Amul Taaza Milk",
+                quantity = 1,
+                unitPricePaise = 2800L,
+                mrpPaise = 3000L,
+                cartHandle = ProviderCartHandle.AmazonNow("B0AMUL500", "OFFER_1", "AMZN_STORE_1"),
+            ),
+        )
+
+        val syncResult = connector.syncCheckoutCart(desired, PreExistingCartPolicy.REPLACED, null, ctx, samplePin)
+        assertTrue(syncResult.synced)
+        assertEquals(2, atcPayloads.size)
+        assertTrue(atcPayloads[0].contains("OLD_ASIN") && atcPayloads[0].contains("\"quantity\":0"))
+        assertTrue(atcPayloads[1].contains("B0AMUL500") && atcPayloads[1].contains("\"quantity\":1"))
+
+        val ledger = assertNotNull(syncResult.updatedLedger)
+        atcPayloads.clear()
+        assertTrue(connector.revertShadowCart(ledger, ctx, samplePin))
+        assertEquals(2, atcPayloads.size)
+    }
 }

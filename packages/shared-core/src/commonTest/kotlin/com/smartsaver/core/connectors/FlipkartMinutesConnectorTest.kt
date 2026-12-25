@@ -373,7 +373,6 @@ class FlipkartMinutesConnectorTest {
 
         val client = mockHttpClient { request ->
             val path = request.url.encodedPath
-            val bodyText = request.body.toString()
             calls.add("${request.method.value} $path")
             when {
                 path.endsWith("/api/4/location/update") -> respond(
@@ -447,5 +446,146 @@ class FlipkartMinutesConnectorTest {
         val handoff = connector.buildCheckoutHandoff(result, context)
         assertEquals(AppHandoffSupport.HOME_WITH_TIP, handoff.appHandoffSupport)
         assertEquals("https://www.flipkart.com/viewcart?marketplace=HYPERLOCAL", handoff.checkoutUrl)
+    }
+
+    @Test
+    fun replacedPolicyRemovesPreExistingItemsAndRevertShadowCartRestores() = runTest {
+        val cookieBridge = InMemoryCookieBridge(mutableMapOf("ud" to "u".repeat(210)))
+        val calls = mutableListOf<String>()
+        var viewCartCount = 0
+
+        val client = mockHttpClient { request ->
+            val path = request.url.encodedPath
+            calls.add("${request.method.value} $path")
+            when {
+                path.endsWith("/api/4/location/update") -> respond(
+                    content = """{"RESPONSE":{"currentPincode":"560001"}}""",
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(
+                        HttpHeaders.ContentType to listOf("application/json"),
+                        HttpHeaders.SetCookie to listOf("ud=${"u".repeat(210)}; Path=/; Secure"),
+                    ),
+                )
+                path.endsWith("/api/4/page/fetch") -> {
+                    viewCartCount += 1
+                    val body = if (viewCartCount == 1) {
+                        """{"RESPONSE":{"cartItems":[{"productId":"OLD_PROD","listingId":"OLD_LST","title":"Old Item","quantity":1}]}}"""
+                    } else {
+                        """{"RESPONSE":{"billSummary":{"itemTotal":28.0,"deliveryFee":25.0,"totalPayable":53.0}}}"""
+                    }
+                    respond(
+                        content = body,
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType to listOf("application/json")),
+                    )
+                }
+                path.endsWith("/api/1/action/view") -> respond(
+                    content = """{"RESPONSE":{"actionSuccess":true}}""",
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType to listOf("application/json")),
+                )
+                path.endsWith("/api/5/cart/browse") -> respond(
+                    content = """{"RESPONSE":{"status":"OK"}}""",
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType to listOf("application/json")),
+                )
+                else -> respond("{}", HttpStatusCode.NotFound)
+            }
+        }
+
+        val connector = FlipkartMinutesConnector(
+            httpClient = ProviderHttpClient(flipkartConfig(), client, cookieBridge),
+            sessionGate = ProviderSessionGate(warmer = RecordingWarmer()),
+            cookieBridge = cookieBridge,
+        )
+
+        val context = StoreContext(PlatformId.FLIPKART_MINUTES, samplePin.addressId, etaMinutes = 10)
+        val desired = listOf(
+            DesiredCartItem(
+                catalogId = "PROD_NEW",
+                title = "Amul Milk",
+                quantity = 1,
+                unitPricePaise = 2800L,
+                mrpPaise = 3000L,
+                cartHandle = ProviderCartHandle.FlipkartMinutes("PROD_NEW", "LST_NEW"),
+            ),
+        )
+
+        val syncResult = connector.syncCheckoutCart(desired, PreExistingCartPolicy.REPLACED, null, context, samplePin)
+        assertTrue(syncResult.synced)
+        assertEquals(1, syncResult.existingCartItems.size)
+        assertTrue(calls.any { it == "POST /api/1/action/view" })
+        assertTrue(calls.any { it == "POST /api/5/cart/browse" })
+
+        val ledger = assertNotNull(syncResult.updatedLedger)
+        calls.clear()
+        assertTrue(connector.revertShadowCart(ledger, context, samplePin))
+        assertTrue(calls.any { it == "POST /api/1/action/view" })
+        assertTrue(calls.any { it == "POST /api/5/cart/browse" })
+    }
+
+    @Test
+    fun non2xxViewCartDoesNotFabricateReadyQuoteAndExhaustedDcRetriesThrow() = runTest {
+        val cookieBridge = InMemoryCookieBridge(mutableMapOf("ud" to "u".repeat(210)))
+        val client = mockHttpClient { request ->
+            val path = request.url.encodedPath
+            when {
+                path.endsWith("/api/4/location/update") -> respond(
+                    content = """{"RESPONSE":{"currentPincode":"560001"}}""",
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(
+                        HttpHeaders.ContentType to listOf("application/json"),
+                        HttpHeaders.SetCookie to listOf("ud=${"u".repeat(210)}; Path=/; Secure"),
+                    ),
+                )
+                path.endsWith("/api/4/page/fetch") -> respond(
+                    content = """{"error":"upstream error"}""",
+                    status = HttpStatusCode.InternalServerError,
+                    headers = headersOf(HttpHeaders.ContentType to listOf("application/json")),
+                )
+                else -> respond(
+                    content = """{"RESPONSE":{"status":"OK"}}""",
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType to listOf("application/json")),
+                )
+            }
+        }
+
+        val connector = FlipkartMinutesConnector(
+            httpClient = ProviderHttpClient(flipkartConfig(), client, cookieBridge),
+            sessionGate = ProviderSessionGate(warmer = RecordingWarmer()),
+            cookieBridge = cookieBridge,
+        )
+        val context = StoreContext(PlatformId.FLIPKART_MINUTES, samplePin.addressId)
+        val desired = listOf(
+            DesiredCartItem(
+                catalogId = "PROD_1",
+                title = "Amul Milk",
+                quantity = 1,
+                unitPricePaise = 2800L,
+                mrpPaise = 3000L,
+                cartHandle = ProviderCartHandle.FlipkartMinutes("PROD_1", "LST_1"),
+            ),
+        )
+
+        val syncResult = connector.syncCheckoutCart(desired, PreExistingCartPolicy.REPLACED, null, context, samplePin)
+        assertFalse(syncResult.synced)
+        assertNull(syncResult.quote)
+
+        val always406Client = mockHttpClient {
+            respond(
+                content = """{"RESPONSE":{"dcChangeHost":"2.rome.api.flipkart.com","message":"dc change"}}""",
+                status = HttpStatusCode.NotAcceptable,
+                headers = headersOf(HttpHeaders.ContentType to listOf("application/json")),
+            )
+        }
+        val failingConnector = FlipkartMinutesConnector(
+            httpClient = ProviderHttpClient(flipkartConfig(), always406Client, InMemoryCookieBridge()),
+            sessionGate = ProviderSessionGate(warmer = RecordingWarmer()),
+            cookieBridge = InMemoryCookieBridge(),
+        )
+        assertFailsWith<IllegalStateException> {
+            failingConnector.checkServiceabilityAndEta(samplePin)
+        }
     }
 }

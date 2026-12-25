@@ -346,5 +346,86 @@ class JioMartConnectorTest {
         assertEquals(5600L, quote.itemSubtotalPaise)
         assertEquals(2500L, quote.fees.deliveryPaise)
         assertEquals(8100L, quote.netPayablePaise)
+        assertEquals(1, quote.lineItems.size)
+        assertEquals(2, quote.lineItems.first().quantity)
+        assertEquals(6000L, quote.mrpTotalPaise)
+        assertEquals(0, quote.missingItemsCount)
+
+        val ledger = assertNotNull(syncResult.updatedLedger)
+        assertTrue(connector.revertShadowCart(ledger, ctx, samplePin))
+    }
+
+    @Test
+    fun overLimitToZeroMarksPartialOosAndNon2xxDetailReturnsNullQuote() = runTest {
+        val cookieBridge = InMemoryCookieBridge(mutableMapOf("f.session" to "fresh-session"))
+        val client = mockHttpClient { request ->
+            val path = request.url.encodedPath
+            when {
+                path.endsWith("/cart/v1.0/detail") && request.method == HttpMethod.Get -> respond(
+                    content = """
+                        {
+                          "items": [],
+                          "breakup_values": {
+                            "raw": { "subtotal": 0.0, "delivery_charge": 0.0, "total": 0.0 }
+                          }
+                        }
+                    """.trimIndent(),
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType to listOf("application/json")),
+                )
+                path.endsWith("/cart/v1.0/detail") && request.method == HttpMethod.Post -> respond(
+                    content = """{"error":"OverLimit"}""",
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType to listOf("application/json")),
+                )
+                else -> respond("{}", HttpStatusCode.NotFound)
+            }
+        }
+
+        val connector = JioMartConnector(
+            httpClient = ProviderHttpClient(jiomartConfig(), client, cookieBridge),
+            sessionGate = ProviderSessionGate(warmer = NoOpWarmer()),
+            cookieBridge = cookieBridge,
+        )
+        val ctx = StoreContext(PlatformId.JIOMART, samplePin.addressId)
+        val desired = listOf(
+            DesiredCartItem(
+                catalogId = "490001234",
+                title = "Amul Taaza Toned Milk",
+                quantity = 1,
+                unitPricePaise = 2800L,
+                mrpPaise = 3000L,
+                cartHandle = ProviderCartHandle.JioMart("490001234", "500ML", "42", "amul-taaza", "ART_500"),
+            ),
+        )
+
+        val oosResult = connector.syncCheckoutCart(desired, PreExistingCartPolicy.REPLACED, null, ctx, samplePin)
+        assertTrue(oosResult.synced)
+        val oosQuote = assertNotNull(oosResult.quote)
+        assertEquals(QuoteStatus.PARTIAL_OOS, oosQuote.status)
+        assertEquals(1, oosQuote.missingItemsCount)
+        assertEquals(0, oosQuote.lineItems.first().quantity)
+
+        var getCount = 0
+        val errClient = mockHttpClient { request ->
+            if (request.method == HttpMethod.Get) {
+                getCount += 1
+                if (getCount == 1) {
+                    respond("""{"items":[]}""", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType to listOf("application/json")))
+                } else {
+                    respond("""{"error":"server error"}""", HttpStatusCode.InternalServerError, headersOf(HttpHeaders.ContentType to listOf("application/json")))
+                }
+            } else {
+                respond("""{"status":"ok"}""", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType to listOf("application/json")))
+            }
+        }
+        val errConnector = JioMartConnector(
+            httpClient = ProviderHttpClient(jiomartConfig(), errClient, cookieBridge),
+            sessionGate = ProviderSessionGate(warmer = NoOpWarmer()),
+            cookieBridge = cookieBridge,
+        )
+        val errResult = errConnector.syncCheckoutCart(desired, PreExistingCartPolicy.REPLACED, null, ctx, samplePin)
+        assertFalse(errResult.synced)
+        assertNull(errResult.quote)
     }
 }

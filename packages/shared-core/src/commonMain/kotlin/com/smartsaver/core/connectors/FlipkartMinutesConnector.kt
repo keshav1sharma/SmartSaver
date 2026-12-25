@@ -274,7 +274,7 @@ class FlipkartMinutesConnector(
         }
 
         val cartResponse = fetchViewCartPage(pin)
-        val quote = parseCartQuote(cartResponse.body, items, context)
+        val quote = parseCartQuote(cartResponse, items, context)
         val updatedLedger = ShadowCartLedger(
             basketId = ledger?.basketId ?: "flipkart-minutes-${context.addressId}",
             platformId = platformId,
@@ -426,7 +426,9 @@ class FlipkartMinutesConnector(
                 return response
             }
             if (attempts >= maxRetries) {
-                return response
+                throw IllegalStateException(
+                    "Flipkart DC failover exhausted after $maxRetries retries (status=${response.statusCode})",
+                )
             }
             attempts += 1
             activeOrigin = resolveFailoverOrigin(response.body)
@@ -448,7 +450,9 @@ class FlipkartMinutesConnector(
     private fun resolveFailoverOrigin(responseBody: String): String {
         val extracted = extractDcChangeHost(responseBody)
         if (extracted != null) {
-            val candidate = if (extracted.startsWith("https://")) extracted else "https://$extracted"
+            val rawCandidate = if (extracted.contains("://")) extracted else "https://$extracted"
+            val candidate = CompiledAllowlists.extractHttpsOrigin(rawCandidate)
+                ?: throw ProviderHttpException.OriginRejected(platformId, rawCandidate)
             if (!CompiledAllowlists.isOriginAllowed(platformId, candidate)) {
                 throw ProviderHttpException.OriginRejected(platformId, candidate)
             }
@@ -790,14 +794,17 @@ class FlipkartMinutesConnector(
     }
 
     private fun parseCartQuote(
-        rawBody: String,
+        response: ProviderHttpResponse,
         desiredItems: List<DesiredCartItem>,
         context: StoreContext,
     ): CartQuote? {
-        val root = parseJsonObject(rawBody)
+        if (response.statusCode !in 200..299) return null
+        val root = parseJsonObject(response.body)
         if (root.isEmpty()) return null
         val resp = root["RESPONSE"]?.asObjectOrNull() ?: root
-        val bill = resp["billSummary"]?.asObjectOrNull() ?: resp["cartSummary"]?.asObjectOrNull() ?: resp
+        val bill = resp["billSummary"]?.asObjectOrNull()
+            ?: resp["cartSummary"]?.asObjectOrNull()
+            ?: return null
 
         val lineItems = desiredItems.map { desired ->
             CartLineItem(

@@ -147,6 +147,7 @@ class JioMartConnector(
 
         val retryDelayMs = knobLong("cartRetryDelayMs", DEFAULT_RETRY_DELAY_MS).coerceIn(0L, 5_000L)
         val mutations = mutableListOf<MirroredMutation>()
+        val syncedQtyByItemId = mutableMapOf<String, Int>()
         var didMutate = false
 
         if (policy == PreExistingCartPolicy.REPLACED) {
@@ -183,7 +184,10 @@ class JioMartConnector(
                 PreExistingCartPolicy.MERGED -> currentQty + desired.quantity
                 else -> desired.quantity
             }
-            if (targetQty == currentQty) continue
+            if (targetQty == currentQty) {
+                syncedQtyByItemId[itemId] = currentQty
+                continue
+            }
 
             if (didMutate && retryDelayMs > 0L) delayFn(retryDelayMs)
             val finalQty = if (currentQty == 0) {
@@ -195,6 +199,7 @@ class JioMartConnector(
                 updateOrRemoveCartItem("update_item", handle, targetQty, pin)
                 targetQty
             }
+            syncedQtyByItemId[itemId] = finalQty
             mutations.add(
                 MirroredMutation(
                     itemId = handle.itemId,
@@ -215,7 +220,7 @@ class JioMartConnector(
                 headers = defaultHeaders() + locationHeaders(pin),
             )
         }
-        val quote = parseCartQuote(cartResp.body, items, context)
+        val quote = parseCartQuote(cartResp, items, syncedQtyByItemId, context)
         val updatedLedger = ShadowCartLedger(
             basketId = ledger?.basketId ?: "jiomart-${context.addressId}",
             platformId = platformId,
@@ -311,12 +316,12 @@ class JioMartConnector(
             return false
         }
         return runCatching {
-            httpClient.post(
+            val resp = httpClient.post(
                 url = "$ORIGIN/api/service/application/user/authentication/v1.0/token/refresh",
                 body = "{}",
                 headers = defaultHeaders() + ("Content-Type" to "application/json"),
             )
-            true
+            resp.statusCode in 200..299
         }.getOrDefault(false)
     }
 
@@ -552,16 +557,19 @@ class JioMartConnector(
     }
 
     private fun parseCartQuote(
-        rawBody: String,
+        response: ProviderHttpResponse,
         desiredItems: List<DesiredCartItem>,
+        syncedQtyByItemId: Map<String, Int>,
         context: StoreContext,
     ): CartQuote? {
-        val root = parseJsonObject(rawBody)
+        if (response.statusCode !in 200..299) return null
+        val root = parseJsonObject(response.body)
         if (root.isEmpty()) return null
 
-        val breakup = root["breakup_values"]?.asObjectOrNull()
-        val rawBreakup = breakup?.get("raw")?.asObjectOrNull()
-        val displayBreakup = breakup?.get("display")?.asArrayOrNull().orEmpty()
+        val breakup = root["breakup_values"]?.asObjectOrNull() ?: return null
+        val rawBreakup = breakup["raw"]?.asObjectOrNull()
+        val displayBreakup = breakup["display"]?.asArrayOrNull().orEmpty()
+        if (rawBreakup == null && displayBreakup.isEmpty()) return null
 
         var subtotalPaise = rawBreakup?.get("subtotal")?.asDoubleOrNull()?.let { rupeesToPaise(it) }
         var deliveryPaise = rawBreakup?.get("delivery_charge")?.asDoubleOrNull()?.let { rupeesToPaise(it) } ?: 0L
@@ -579,17 +587,20 @@ class JioMartConnector(
         }
 
         val lineItems = desiredItems.map { desired ->
+            val handle = desired.cartHandle as? ProviderCartHandle.JioMart
+            val actualQty = handle?.let { syncedQtyByItemId[it.itemId] } ?: desired.quantity
             CartLineItem(
                 catalogId = desired.catalogId,
                 title = desired.title,
-                quantity = desired.quantity,
+                quantity = actualQty,
                 unitPricePaise = desired.unitPricePaise,
                 mrpPaise = desired.mrpPaise,
-                matchType = MatchType.EXACT,
+                matchType = if (actualQty <= 0) MatchType.OOS else MatchType.EXACT,
             )
         }
-        val effectiveSubtotal = subtotalPaise ?: desiredItems.sumOf { it.unitPricePaise * it.quantity }
-        val mrpTotal = desiredItems.sumOf { it.mrpPaise * it.quantity }
+        val missingCount = lineItems.count { it.quantity <= 0 }
+        val effectiveSubtotal = subtotalPaise ?: lineItems.sumOf { it.unitPricePaise * it.quantity }
+        val mrpTotal = lineItems.sumOf { it.mrpPaise * it.quantity }
         val effectiveTotal = netPayablePaise ?: (effectiveSubtotal + deliveryPaise)
         val threshold = httpClient.currentConfig.feeSlabs.freeDeliveryThresholdPaise
         val amountToFree = (threshold - effectiveSubtotal).coerceAtLeast(0L)
@@ -597,12 +608,12 @@ class JioMartConnector(
         val config = httpClient.currentConfig
         return CartQuote(
             platformId = platformId,
-            status = QuoteStatus.READY,
+            status = if (missingCount > 0) QuoteStatus.PARTIAL_OOS else QuoteStatus.READY,
             quoteFreshness = QuoteFreshness.LIVE_CART_BILL,
             lineItems = lineItems,
             itemSubtotalPaise = effectiveSubtotal,
             mrpTotalPaise = mrpTotal,
-            missingItemsCount = 0,
+            missingItemsCount = missingCount,
             fees = CartFees(deliveryPaise = deliveryPaise),
             freeDeliveryThresholdPaise = threshold,
             amountToFreeDeliveryPaise = amountToFree,
