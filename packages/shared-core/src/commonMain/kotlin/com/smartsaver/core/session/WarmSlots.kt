@@ -1,10 +1,12 @@
 package com.smartsaver.core.session
 
 import com.smartsaver.core.model.PlatformId
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 import kotlinx.datetime.Clock
 
 class WarmSlots(
@@ -25,8 +27,10 @@ class WarmSlots(
             try {
                 block()
             } finally {
-                mutex.withLock {
-                    lastUsedAtMs[platformId] = nowMs()
+                withContext(NonCancellable) {
+                    mutex.withLock {
+                        lastUsedAtMs[platformId] = nowMs()
+                    }
                 }
             }
         }

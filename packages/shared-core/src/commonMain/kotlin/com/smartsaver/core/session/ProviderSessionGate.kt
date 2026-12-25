@@ -3,8 +3,10 @@ package com.smartsaver.core.session
 import com.smartsaver.core.model.PlatformId
 import com.smartsaver.core.model.WarmMode
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 
 data class SessionGateTimeouts(
@@ -126,10 +128,12 @@ class ProviderSessionGate(
             }
             deferred.complete(Unit)
         } catch (t: Throwable) {
-            mutex.withLock {
-                inFlightWarms.remove(platformId, deferred)
+            withContext(NonCancellable) {
+                mutex.withLock {
+                    inFlightWarms.remove(platformId, deferred)
+                }
+                deferred.completeExceptionally(t)
             }
-            deferred.completeExceptionally(t)
             throw t
         }
     }

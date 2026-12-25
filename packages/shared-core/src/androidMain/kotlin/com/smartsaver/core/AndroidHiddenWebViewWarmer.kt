@@ -111,9 +111,14 @@ class AndroidHiddenWebViewWarmer(
                 }
             }
         }
-        return mutex.withLock {
-            webViews.putIfAbsent(platformId, created) ?: created
+        val existing = mutex.withLock {
+            webViews.putIfAbsent(platformId, created)
         }
+        if (existing != null) {
+            created.destroy()
+            return existing
+        }
+        return created
     }
 
     companion object {

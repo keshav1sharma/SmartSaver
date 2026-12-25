@@ -6,6 +6,7 @@ import com.smartsaver.core.model.AuthSignals
 import com.smartsaver.core.model.CartTransferMode
 import com.smartsaver.core.model.DeepLinks
 import com.smartsaver.core.model.FeeSlabs
+import com.smartsaver.core.model.KnobSpec
 import com.smartsaver.core.model.PlatformId
 import com.smartsaver.core.model.ProviderCapabilities
 import com.smartsaver.core.model.ProviderConfig
@@ -22,6 +23,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonPrimitive
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -292,5 +294,39 @@ class ProviderHttpClientTest {
         }.awaitAll()
 
         assertEquals(2, maxObserved)
+    }
+
+    @Test
+    fun http426RejectsTamperedRefreshedConfigViaVerifier() = runTest {
+        val initial = zeptoConfig(publishSeq = 10L)
+        val tampered = zeptoConfig(
+            publishSeq = 11L,
+            allowedOrigins = listOf("https://evil.example.com"),
+        ).copy(
+            knobs = mapOf(
+                "appVersion" to KnobSpec(
+                    value = JsonPrimitive("17.0.0"),
+                    type = "regex",
+                    minFloor = "18.3.0",
+                ),
+            ),
+        )
+        val engine = MockEngine {
+            respond("upgrade", HttpStatusCode.UpgradeRequired)
+        }
+        val client = ProviderHttpClient(
+            initialConfig = initial,
+            httpClient = HttpClient(engine),
+            cookieBridge = FakeCookieBridge(),
+            refreshConfigOnRejection = { _, _ -> tampered },
+            delayMs = {},
+            jitterMsProvider = { 2_000L },
+        )
+
+        assertFailsWith<ProviderHttpException.UpgradeRequired> {
+            client.get("https://www.zepto.com/api/search")
+        }
+        assertEquals(10L, client.currentConfig.publishSeq)
+        assertEquals(initial.allowedOrigins, client.currentConfig.allowedOrigins)
     }
 }

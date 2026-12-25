@@ -178,4 +178,44 @@ class SessionGateAndWarmSlotsTest {
             }
         }
     }
+
+    @Test
+    fun subsequentCallRecoversCleanlyAfterLeaderTimeout() = runTest {
+        var attempt = 0
+        val warmer = object : HiddenWebViewWarmer {
+            override suspend fun warm(platformId: PlatformId, origin: String, timeoutMs: Long) {
+                attempt += 1
+                if (attempt == 1) {
+                    delay(500)
+                }
+            }
+
+            override suspend fun dispose(platformId: PlatformId) {}
+            override suspend fun disposeAll() {}
+        }
+
+        val sessionGate = ProviderSessionGate(
+            warmSlots = WarmSlots(maxConcurrent = 2),
+            warmer = warmer,
+            timeouts = SessionGateTimeouts(coldTimeoutMs = 50L, warmTimeoutMs = 30L),
+        )
+
+        assertFailsWith<TimeoutCancellationException> {
+            sessionGate.execute(
+                platformId = PlatformId.ZEPTO,
+                warmMode = WarmMode.HIDDEN_WEBVIEW,
+                origin = "https://www.zepto.com",
+            ) { "timed-out" }
+        }
+
+        val recovered = sessionGate.execute(
+            platformId = PlatformId.ZEPTO,
+            warmMode = WarmMode.HIDDEN_WEBVIEW,
+            origin = "https://www.zepto.com",
+        ) { "recovered" }
+
+        assertEquals("recovered", recovered)
+        assertEquals(2, attempt)
+        assertTrue(sessionGate.isWarmed(PlatformId.ZEPTO))
+    }
 }

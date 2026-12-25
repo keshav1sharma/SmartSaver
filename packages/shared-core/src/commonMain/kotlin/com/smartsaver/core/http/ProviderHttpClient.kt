@@ -1,6 +1,8 @@
 package com.smartsaver.core.http
 
 import com.smartsaver.core.config.CompiledAllowlists
+import com.smartsaver.core.config.ProviderConfigVerifier
+import com.smartsaver.core.config.VerificationResult
 import com.smartsaver.core.model.PlatformId
 import com.smartsaver.core.model.ProviderConfig
 import io.ktor.client.HttpClient
@@ -266,8 +268,10 @@ class ProviderHttpClient(
 
         delayMs(jitterMsProvider())
         val updated = refresher(platformId, publishSeq) ?: return false
-        if (updated.platformId == platformId && updated.publishSeq > publishSeq) {
-            currentConfigState.value = updated
+        if (updated.platformId != platformId) return false
+        val verification = ProviderConfigVerifier.verify(updated, storedPublishSeq = publishSeq)
+        if (verification is VerificationResult.Accepted) {
+            currentConfigState.value = verification.config
             return true
         }
         return false

@@ -31,9 +31,12 @@ class IosCookieBridge(
     override suspend fun persistSetCookies(url: String, setCookieHeaders: List<String>) {
         if (setCookieHeaders.isEmpty()) return
         val nsUrl = NSURL.URLWithString(url) ?: return
-        val headerMap = mapOf<Any?, Any?>("Set-Cookie" to setCookieHeaders.joinToString(", "))
-        val parsed = NSHTTPCookie.cookiesWithResponseHeaderFields(headerMap, forURL = nsUrl)
-            .filterIsInstance<NSHTTPCookie>()
+        val parsed = setCookieHeaders.flatMap { header ->
+            NSHTTPCookie.cookiesWithResponseHeaderFields(
+                mapOf<Any?, Any?>("Set-Cookie" to header),
+                forURL = nsUrl,
+            ).filterIsInstance<NSHTTPCookie>()
+        }
         withContext(Dispatchers.Main) {
             parsed.forEach { cookie ->
                 setCookieSuspending(cookie)
