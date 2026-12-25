@@ -1,0 +1,29 @@
+name: ci-ios
+
+on:
+  pull_request:
+    paths:
+      - "apps/ios/**"
+      - ".github/workflows/ci-ios.yml"
+  push:
+    branches: [main]
+    paths:
+      - "apps/ios/**"
+
+jobs:
+  build-ios:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate Xcode project
+        run: cd apps/ios && xcodegen generate
+      - name: Build SmartSaver for iOS Simulator
+        run: >
+          xcodebuild
+          -project apps/ios/SmartSaver.xcodeproj
+          -scheme SmartSaver
+          -destination 'generic/platform=iOS Simulator'
+          CODE_SIGNING_ALLOWED=NO
+          build
