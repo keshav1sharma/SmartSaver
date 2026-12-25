@@ -1,6 +1,8 @@
 package com.smartsaver.android.features.accounts
 
 import android.annotation.SuppressLint
+import android.net.Uri
+import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.BorderStroke
@@ -109,8 +111,7 @@ fun AccountsScreen(
                 account = account,
                 onConnect = { viewModel.openCoachingSheet(platformId) },
                 onDisconnect = {
-                    viewModel.disconnect(platformId)
-                    onPreferencesChanged()
+                    viewModel.disconnect(platformId, onCompleted = onPreferencesChanged)
                 },
                 onSelectMembership = { tier ->
                     viewModel.setMembershipTier(platformId, tier)
@@ -184,6 +185,7 @@ fun AccountsScreen(
                     )
                 }
                 SignInWebViewBox(
+                    platformId = platformId,
                     url = meta.loginUrl,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -307,9 +309,14 @@ private fun StoreAccountCard(
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 private fun SignInWebViewBox(
+    platformId: PlatformId,
     url: String,
     modifier: Modifier = Modifier,
 ) {
+    val config = StoreCatalog.defaultConfigs[platformId]
+    val allowedHosts = config?.allowedOrigins.orEmpty().mapNotNull { Uri.parse(it).host?.lowercase() }.toSet()
+    val blockedSchemes = config?.webviewRules?.blockNavigationSchemes.orEmpty().map(String::lowercase).toSet()
+
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(12.dp),
@@ -320,9 +327,29 @@ private fun SignInWebViewBox(
                 WebView(context).apply {
                     settings.javaScriptEnabled = true
                     settings.domStorageEnabled = true
-                    webViewClient = WebViewClient()
+                    webViewClient = object : WebViewClient() {
+                        override fun shouldOverrideUrlLoading(
+                            view: WebView?,
+                            request: WebResourceRequest?,
+                        ): Boolean {
+                            val targetUri = request?.url ?: return true
+                            val scheme = targetUri.scheme?.lowercase().orEmpty()
+                            if (scheme != "https" || scheme in blockedSchemes) {
+                                return true
+                            }
+                            val host = targetUri.host?.lowercase().orEmpty()
+                            if (allowedHosts.isNotEmpty() && allowedHosts.none { host == it || host.endsWith(".$it") }) {
+                                return true
+                            }
+                            return false
+                        }
+                    }
                     loadUrl(url)
                 }
+            },
+            onRelease = { webView ->
+                webView.stopLoading()
+                webView.destroy()
             },
         )
     }

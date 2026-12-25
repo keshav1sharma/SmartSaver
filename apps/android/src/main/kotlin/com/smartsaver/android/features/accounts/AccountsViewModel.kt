@@ -40,12 +40,15 @@ data class AccountsUiState(
 }
 
 interface AccountSessionStore {
+    suspend fun getSessionGeneration(platformId: PlatformId): Long = 0L
     suspend fun incrementSessionGeneration(platformId: PlatformId): Long
     suspend fun clearCookies(platformId: PlatformId)
 }
 
 object NoOpAccountSessionStore : AccountSessionStore {
     private val counters = mutableMapOf<PlatformId, Long>()
+    override suspend fun getSessionGeneration(platformId: PlatformId): Long =
+        counters[platformId] ?: 0L
     override suspend fun incrementSessionGeneration(platformId: PlatformId): Long {
         val next = (counters[platformId] ?: 0L) + 1L
         counters[platformId] = next
@@ -60,6 +63,22 @@ class AccountsViewModel(
 ) {
     private val _uiState = MutableStateFlow(AccountsUiState())
     val uiState: StateFlow<AccountsUiState> = _uiState.asStateFlow()
+
+    init {
+        scope.launch {
+            val hydrated = StoreCatalog.activeM1Platforms.associateWith { platformId ->
+                val gen = runCatching { sessionStore.getSessionGeneration(platformId) }.getOrDefault(0L)
+                StoreAccountState(platformId = platformId, sessionGeneration = gen)
+            }
+            _uiState.update { state ->
+                val merged = hydrated.mapValues { (platformId, base) ->
+                    val existing = state.accounts[platformId] ?: base
+                    existing.copy(sessionGeneration = maxOf(existing.sessionGeneration, base.sessionGeneration))
+                }
+                state.copy(accounts = merged)
+            }
+        }
+    }
 
     fun openCoachingSheet(platformId: PlatformId) {
         _uiState.update { it.copy(coachingStore = platformId) }
@@ -91,7 +110,7 @@ class AccountsViewModel(
         }
     }
 
-    fun disconnect(platformId: PlatformId) {
+    fun disconnect(platformId: PlatformId, onCompleted: () -> Unit = {}) {
         scope.launch {
             val nextGeneration = sessionStore.incrementSessionGeneration(platformId)
             sessionStore.clearCookies(platformId)
@@ -105,6 +124,7 @@ class AccountsViewModel(
                 )
                 state.copy(accounts = state.accounts + (platformId to updated))
             }
+            onCompleted()
         }
     }
 

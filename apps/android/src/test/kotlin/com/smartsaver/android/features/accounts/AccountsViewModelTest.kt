@@ -11,9 +11,14 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
-private class FakeAccountSessionStore : AccountSessionStore {
-    val generations = mutableMapOf<PlatformId, Long>()
+private class FakeAccountSessionStore(
+    initialGenerations: Map<PlatformId, Long> = emptyMap(),
+) : AccountSessionStore {
+    val generations = initialGenerations.toMutableMap()
     val clearedPlatforms = mutableListOf<PlatformId>()
+
+    override suspend fun getSessionGeneration(platformId: PlatformId): Long =
+        generations[platformId] ?: 0L
 
     override suspend fun incrementSessionGeneration(platformId: PlatformId): Long {
         val next = (generations[platformId] ?: 0L) + 1L
@@ -32,8 +37,11 @@ class AccountsViewModelTest {
     fun connectAndDisconnectFlowResetsSessionGenerationAndClearsCookies() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val scope = TestScope(dispatcher)
-        val sessionStore = FakeAccountSessionStore()
+        val sessionStore = FakeAccountSessionStore(initialGenerations = mapOf(PlatformId.ZEPTO to 2L))
         val vm = AccountsViewModel(sessionStore = sessionStore, scope = scope)
+        advanceUntilIdle()
+
+        assertEquals(2L, vm.uiState.value.accounts.getValue(PlatformId.ZEPTO).sessionGeneration)
 
         vm.openCoachingSheet(PlatformId.ZEPTO)
         assertEquals(PlatformId.ZEPTO, vm.uiState.value.coachingStore)
@@ -49,13 +57,17 @@ class AccountsViewModelTest {
         assertEquals("Zepto Pass", vm.uiState.value.preferencesByPlatform().getValue(PlatformId.ZEPTO).manualMembershipTier)
         assertTrue(vm.uiState.value.preferencesByPlatform().getValue(PlatformId.ZEPTO).includeWalletCredit)
 
-        vm.disconnect(PlatformId.ZEPTO)
+        var disconnectedObservedInCallback = false
+        vm.disconnect(PlatformId.ZEPTO) {
+            disconnectedObservedInCallback = !vm.uiState.value.accounts.getValue(PlatformId.ZEPTO).isConnected
+        }
         advanceUntilIdle()
 
         val zeptoState = vm.uiState.value.accounts.getValue(PlatformId.ZEPTO)
+        assertTrue(disconnectedObservedInCallback)
         assertFalse(zeptoState.isConnected)
         assertFalse(zeptoState.includeWalletCredit)
-        assertEquals(1L, zeptoState.sessionGeneration)
+        assertEquals(3L, zeptoState.sessionGeneration)
         assertEquals(listOf(PlatformId.ZEPTO), sessionStore.clearedPlatforms)
     }
 }

@@ -29,6 +29,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.smartsaver.android.data.AppContainer
+import com.smartsaver.android.data.StoreCatalog
 import com.smartsaver.android.features.accounts.AccountSessionStore
 import com.smartsaver.android.features.accounts.AccountsScreen
 import com.smartsaver.android.features.accounts.AccountsViewModel
@@ -78,12 +79,28 @@ private fun SmartSaverRoot(container: AppContainer) {
     val accountsViewModel = remember {
         AccountsViewModel(
             sessionStore = object : AccountSessionStore {
+                override suspend fun getSessionGeneration(platformId: PlatformId): Long =
+                    container.securePreferences.getSessionGeneration(platformId)
+
                 override suspend fun incrementSessionGeneration(platformId: PlatformId): Long =
                     container.securePreferences.incrementSessionGeneration(platformId)
 
                 override suspend fun clearCookies(platformId: PlatformId) {
-                    CookieManager.getInstance().removeAllCookies(null)
-                    CookieManager.getInstance().flush()
+                    val cookieManager = CookieManager.getInstance()
+                    val origins = StoreCatalog.defaultConfigs[platformId]?.allowedOrigins.orEmpty()
+                    origins.forEach { origin ->
+                        val rawCookies = cookieManager.getCookie(origin).orEmpty()
+                        rawCookies.split(";").forEach { entry ->
+                            val name = entry.substringBefore("=").trim()
+                            if (name.isNotEmpty()) {
+                                cookieManager.setCookie(
+                                    origin,
+                                    "$name=; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Path=/",
+                                )
+                            }
+                        }
+                    }
+                    cookieManager.flush()
                 }
             },
             scope = scope,
