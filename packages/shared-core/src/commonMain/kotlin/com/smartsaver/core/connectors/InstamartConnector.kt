@@ -1,8 +1,9 @@
 package com.smartsaver.core.connectors
 
+import com.smartsaver.core.http.ChallengeRecovery
 import com.smartsaver.core.http.CookieBridge
 import com.smartsaver.core.http.ProviderHttpClient
-import com.smartsaver.core.model.AppHandoffSupport
+import com.smartsaver.core.http.ProviderHttpException
 import com.smartsaver.core.model.CartCheckoutInfo
 import com.smartsaver.core.model.CartFees
 import com.smartsaver.core.model.CartLineItem
@@ -39,6 +40,7 @@ class InstamartConnector(
     private val httpClient: ProviderHttpClient,
     private val sessionGate: ProviderSessionGate,
     private val cookieBridge: CookieBridge,
+    private val challengeRecovery: ChallengeRecovery? = null,
     private val json: Json = Json {
         ignoreUnknownKeys = true
         isLenient = true
@@ -48,12 +50,12 @@ class InstamartConnector(
     override val platformId: PlatformId = PlatformId.INSTAMART
 
     override suspend fun checkServiceabilityAndEta(pin: DeliveryPin): StoreContext {
-        val warmMode = httpClient.currentConfig.capabilities.warmMode.takeIf { it != WarmMode.NONE }
-            ?: WarmMode.HIDDEN_WEBVIEW
+        val warmMode = activeWarmMode()
         val expireWaf = !sessionGate.isWarmed(platformId)
         injectLocationCookies(pin, expireWaf = expireWaf)
-        sessionGate.ensureWarmed(platformId, warmMode, ORIGIN)
-        return selectLocation(pin)
+        return sessionGate.execute(platformId, warmMode, ORIGIN) {
+            selectLocation(pin)
+        }
     }
 
     override suspend fun search(
@@ -61,23 +63,38 @@ class InstamartConnector(
         context: StoreContext,
         pin: DeliveryPin,
     ): List<StoreOffer> {
-        val body = buildJsonObject {
-            put("query", query)
-            put("facets", buildJsonArray {})
-            put("sortAttribute", "")
-            put("search_results_offset", "0")
-            put("page_type", "INSTAMART_SEARCH_PAGE")
-            put("is_pre_search_tag", false)
-        }.toString()
-
-        val headers = defaultHeaders() + ("priority" to "u=4")
-        var response = httpClient.post(SEARCH_URL, body = body, headers = headers)
-        if (response.statusCode == HTTP_TOO_MANY_REQUESTS) {
-            val refreshedContext = selectLocation(pin)
-            response = httpClient.post(SEARCH_URL, body = body, headers = headers)
-            return parseSearchOffers(response.body, refreshedContext.darkStoreId ?: context.darkStoreId)
+        val warmMode = activeWarmMode()
+        if (!sessionGate.isWarmed(platformId)) {
+            injectLocationCookies(pin, expireWaf = true)
         }
-        return parseSearchOffers(response.body, context.darkStoreId)
+        return sessionGate.execute(platformId, warmMode, ORIGIN) {
+            val body = buildJsonObject {
+                put("query", query)
+                put("facets", buildJsonArray {})
+                put("sortAttribute", "")
+                put("search_results_offset", "0")
+                put("page_type", "INSTAMART_SEARCH_PAGE")
+                put("is_pre_search_tag", false)
+            }.toString()
+
+            val headers = defaultHeaders() + ("priority" to "u=4")
+            val response = try {
+                val first = httpClient.post(SEARCH_URL, body = body, headers = headers)
+                if (first.statusCode == HTTP_TOO_MANY_REQUESTS) {
+                    val refreshedContext = selectLocation(pin)
+                    val retried = httpClient.post(SEARCH_URL, body = body, headers = headers)
+                    return@execute parseSearchOffers(retried.body, refreshedContext.darkStoreId ?: context.darkStoreId)
+                }
+                first
+            } catch (e: ProviderHttpException.ChallengeRequired) {
+                if (e.statusCode != HTTP_TOO_MANY_REQUESTS) throw e
+                challengeRecovery?.reset(platformId)
+                val refreshedContext = selectLocation(pin)
+                val retried = httpClient.post(SEARCH_URL, body = body, headers = headers)
+                return@execute parseSearchOffers(retried.body, refreshedContext.darkStoreId ?: context.darkStoreId)
+            }
+            parseSearchOffers(response.body, context.darkStoreId)
+        }
     }
 
     override suspend fun fetchLiveBill(
@@ -85,10 +102,7 @@ class InstamartConnector(
         account: AccountPreferences,
         context: StoreContext,
         pin: DeliveryPin,
-    ): CartQuote? {
-        // Instamart has no stateless cart-quote endpoint; never mutate server cart during comparison.
-        return null
-    }
+    ): CartQuote? = null
 
     override suspend fun syncCheckoutCart(
         items: List<DesiredCartItem>,
@@ -104,6 +118,7 @@ class InstamartConnector(
                 errorMessage = "Refusing to sync or clear Instamart cart with empty items",
             )
         }
+        sessionGate.ensureWarmed(platformId, activeWarmMode(), ORIGIN)
 
         val headers = defaultHeaders() + ("priority" to "u=4")
         if (policy == PreExistingCartPolicy.REPLACED) {
@@ -192,11 +207,15 @@ class InstamartConnector(
         return CheckoutHandoffDescriptor(
             platformId = platformId,
             checkoutUrl = config.deepLinks.fallbackWebUrl ?: CHECKOUT_URL,
-            appHandoffSupport = AppHandoffSupport.HOME_WITH_TIP,
+            appHandoffSupport = config.capabilities.appHandoffSupport,
             appHandoffNote = config.capabilities.appHandoffNote,
             clearIndexedDbBeforeLoad = true,
         )
     }
+
+    private fun activeWarmMode(): WarmMode =
+        httpClient.currentConfig.capabilities.warmMode.takeIf { it != WarmMode.NONE }
+            ?: WarmMode.HIDDEN_WEBVIEW
 
     override suspend fun signOut() {
         val expiredCookies = listOf(
@@ -455,7 +474,7 @@ class InstamartConnector(
             etaMinutes = context.etaMinutes,
             checkout = CartCheckoutInfo(
                 inAppWebviewReady = true,
-                appHandoffSupport = AppHandoffSupport.HOME_WITH_TIP,
+                appHandoffSupport = httpClient.currentConfig.capabilities.appHandoffSupport,
                 appHandoffNote = httpClient.currentConfig.capabilities.appHandoffNote,
             ),
         )

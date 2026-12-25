@@ -21,12 +21,17 @@ import com.smartsaver.core.session.HiddenWebViewWarmer
 import com.smartsaver.core.session.ProviderSessionGate
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.MockRequestHandleScope
 import io.ktor.client.engine.mock.respond
 import io.ktor.client.request.HttpRequestData
+import io.ktor.client.request.HttpResponseData
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.content.TextContent
 import io.ktor.http.headersOf
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonPrimitive
 import kotlin.test.Test
@@ -124,10 +129,20 @@ class BigBasketConnectorTest {
         assertEquals("10", request.headers["x-entry-context-id"])
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun TestScope.mockHttpClient(
+        handler: suspend MockRequestHandleScope.(HttpRequestData) -> HttpResponseData,
+    ): HttpClient = HttpClient(MockEngine) {
+        engine {
+            dispatcher = UnconfinedTestDispatcher(testScheduler)
+            addHandler(handler)
+        }
+    }
+
     @Test
     fun enforcesBbNowHeadersAcrossServiceabilitySearchAndCartRead() = runTest {
         val requests = mutableListOf<HttpRequestData>()
-        val engine = MockEngine { request ->
+        val client = mockHttpClient { request ->
             requests.add(request)
             assertBbNowIsolationHeaders(request)
             val path = request.url.encodedPath
@@ -177,7 +192,7 @@ class BigBasketConnectorTest {
 
         val bridge = InMemoryCookieBridge()
         val connector = BigBasketConnector(
-            httpClient = ProviderHttpClient(bbNowConfig(), HttpClient(engine), bridge),
+            httpClient = ProviderHttpClient(bbNowConfig(), client, bridge),
             sessionGate = ProviderSessionGate(warmer = NoopWarmer()),
             cookieBridge = bridge,
             delayFn = {},
@@ -205,13 +220,13 @@ class BigBasketConnectorTest {
     @Test
     fun fetchLiveBillMakesZeroHttpCallsAndReturnsNull() = runTest {
         var httpCalls = 0
-        val engine = MockEngine {
+        val client = mockHttpClient {
             httpCalls += 1
             respond("{}", HttpStatusCode.OK)
         }
         val bridge = InMemoryCookieBridge()
         val connector = BigBasketConnector(
-            httpClient = ProviderHttpClient(bbNowConfig(), HttpClient(engine), bridge),
+            httpClient = ProviderHttpClient(bbNowConfig(), client, bridge),
             sessionGate = ProviderSessionGate(warmer = NoopWarmer()),
             cookieBridge = bridge,
             delayFn = {},
@@ -235,7 +250,7 @@ class BigBasketConnectorTest {
         val incrQuantities = mutableListOf<Int>()
         val decrCalls = mutableListOf<String>()
 
-        val engine = MockEngine { request ->
+        val client = mockHttpClient { request ->
             assertBbNowIsolationHeaders(request)
             val path = request.url.encodedPath
             val bodyText = (request.body as? TextContent)?.text.orEmpty()
@@ -283,7 +298,7 @@ class BigBasketConnectorTest {
 
         val bridge = InMemoryCookieBridge(mutableMapOf("csurftoken" to "csrf-xyz"))
         val connector = BigBasketConnector(
-            httpClient = ProviderHttpClient(bbNowConfig(mutationDelayMs = 350L), HttpClient(engine), bridge),
+            httpClient = ProviderHttpClient(bbNowConfig(mutationDelayMs = 350L), client, bridge),
             sessionGate = ProviderSessionGate(warmer = NoopWarmer()),
             cookieBridge = bridge,
             delayFn = { ms -> recordedDelays.add(ms) },
@@ -329,5 +344,65 @@ class BigBasketConnectorTest {
 
         val handoff = connector.buildCheckoutHandoff(result, context)
         assertEquals(AppHandoffSupport.CLEAR_FIRST_TIP, handoff.appHandoffSupport)
+    }
+
+    @Test
+    fun signedInAddressSyncSendsBbNowIsolationHeaders() = runTest {
+        val addressCalls = mutableListOf<String>()
+        val client = mockHttpClient { request ->
+            assertBbNowIsolationHeaders(request)
+            val path = request.url.encodedPath
+            val body = when {
+                path.contains("cart/summary") -> """{ "response": { "cart_info": { "items": [] } } }"""
+                path.contains("member-svc/v2/address") -> {
+                    addressCalls.add(path)
+                    """{ "id": 987654, "is_partial": true }"""
+                }
+                path.contains("current-delivery-address") -> {
+                    addressCalls.add(path)
+                    """{ "status": "ok" }"""
+                }
+                path.contains("c-incr-i") -> """{ "response": { "status": "ok" } }"""
+                path.contains("order/v3/basket/detail") -> """{ "qc_info": { "qc_items": [] } }"""
+                path.contains("order/v3/checkout") -> """{ "poId": "PO-1122" }"""
+                path.contains("potentialorder/PO-1122/summary") -> """
+                    { "order_details": { "sub_total": 54.0, "final_total": 54.0, "charges": [] } }
+                """.trimIndent()
+                else -> error("Unexpected path: $path")
+            }
+            respond(
+                content = body,
+                status = HttpStatusCode.OK,
+                headers = headersOf(HttpHeaders.ContentType, "application/json"),
+            )
+        }
+
+        val bridge = InMemoryCookieBridge(
+            mutableMapOf(
+                "BBAUTHTOKEN" to "auth-token-123",
+                "csurftoken" to "csrf-123",
+            ),
+        )
+        val connector = BigBasketConnector(
+            httpClient = ProviderHttpClient(bbNowConfig(), client, bridge),
+            sessionGate = ProviderSessionGate(warmer = NoopWarmer()),
+            cookieBridge = bridge,
+            delayFn = {},
+        )
+        val result = connector.syncCheckoutCart(
+            items = listOf(
+                DesiredCartItem("400123", "Eggs", 1, 5400L, 6000L, ProviderCartHandle.Simple("400123")),
+            ),
+            policy = PreExistingCartPolicy.REPLACED,
+            ledger = null,
+            context = StoreContext(PlatformId.BBNOW, samplePin.addressId),
+            pin = samplePin,
+        )
+
+        assertTrue(result.synced)
+        assertEquals(
+            listOf("/member-svc/v2/address/", "/member-svc/v2/member/current-delivery-address/"),
+            addressCalls,
+        )
     }
 }

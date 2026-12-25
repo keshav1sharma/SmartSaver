@@ -2,7 +2,6 @@ package com.smartsaver.core.connectors
 
 import com.smartsaver.core.http.CookieBridge
 import com.smartsaver.core.http.ProviderHttpClient
-import com.smartsaver.core.model.AppHandoffSupport
 import com.smartsaver.core.model.CartCheckoutInfo
 import com.smartsaver.core.model.CartFees
 import com.smartsaver.core.model.CartLineItem
@@ -58,19 +57,17 @@ class BigBasketConnector(
 
     override suspend fun checkServiceabilityAndEta(pin: DeliveryPin): StoreContext {
         injectGuestLatLngCookie(pin)
-        val warmMode = httpClient.currentConfig.capabilities.warmMode.takeIf { it != WarmMode.NONE }
-            ?: WarmMode.NATIVE_HTTP_SEED
-        sessionGate.ensureWarmed(platformId, warmMode, ORIGIN)
-
-        val serviceableResp = httpClient.get(
-            url = "$ORIGIN/ui-svc/v1/serviceable/?lat=${pin.lat}&lng=${pin.lng}&send_all_serviceability=true",
-            headers = defaultHeaders(),
-        )
-        val headerResp = httpClient.get(
-            url = "$ORIGIN/ui-svc/v2/header/?send_door_info=true&send_address_set_by_user=true",
-            headers = defaultHeaders(),
-        )
-        return parseServiceability(serviceableResp.body, headerResp.body, pin)
+        return sessionGate.execute(platformId, activeWarmMode(), ORIGIN) {
+            val serviceableResp = httpClient.get(
+                url = "$ORIGIN/ui-svc/v1/serviceable/?lat=${pin.lat}&lng=${pin.lng}&send_all_serviceability=true",
+                headers = defaultHeaders(),
+            )
+            val headerResp = httpClient.get(
+                url = "$ORIGIN/ui-svc/v2/header/?send_door_info=true&send_address_set_by_user=true",
+                headers = defaultHeaders(),
+            )
+            parseServiceability(serviceableResp.body, headerResp.body, pin)
+        }
     }
 
     override suspend fun search(
@@ -78,23 +75,26 @@ class BigBasketConnector(
         context: StoreContext,
         pin: DeliveryPin,
     ): List<StoreOffer> {
-        val headers = defaultHeaders() + mapOf(
-            "osmos-enabled" to "true",
-            "Alt-Used" to "www.bigbasket.com",
-        )
-        val maxPages = knobInt("searchPages", default = 1).coerceIn(1, 5)
-        val offers = mutableListOf<StoreOffer>()
+        injectGuestLatLngCookie(pin)
+        return sessionGate.execute(platformId, activeWarmMode(), ORIGIN) {
+            val headers = defaultHeaders() + mapOf(
+                "osmos-enabled" to "true",
+                "Alt-Used" to "www.bigbasket.com",
+            )
+            val maxPages = knobInt("searchPages", default = 1).coerceIn(1, 5)
+            val offers = mutableListOf<StoreOffer>()
 
-        for (page in 1..maxPages) {
-            val url = "$ORIGIN/listing-svc/v2/products?type=ps&slug=${query.encodeURLParameter()}&page=$page"
-            val response = httpClient.get(url = url, headers = headers)
-            val parsed = parseSearchOffers(response.body)
-            offers.addAll(parsed.offers)
-            if (!parsed.hasMorePages || parsed.offers.isEmpty()) {
-                break
+            for (page in 1..maxPages) {
+                val url = "$ORIGIN/listing-svc/v2/products?type=ps&slug=${query.encodeURLParameter()}&page=$page"
+                val response = httpClient.get(url = url, headers = headers)
+                val parsed = parseSearchOffers(response.body)
+                offers.addAll(parsed.offers)
+                if (!parsed.hasMorePages || parsed.offers.isEmpty()) {
+                    break
+                }
             }
+            offers
         }
-        return offers
     }
 
     override suspend fun fetchLiveBill(
@@ -102,10 +102,7 @@ class BigBasketConnector(
         account: AccountPreferences,
         context: StoreContext,
         pin: DeliveryPin,
-    ): CartQuote? {
-        // BigBasket has no stateless cart-quote endpoint; never mutate server cart during comparison.
-        return null
-    }
+    ): CartQuote? = null
 
     override suspend fun readExistingCart(
         context: StoreContext,
@@ -132,6 +129,7 @@ class BigBasketConnector(
                 errorMessage = "Refusing to sync or clear BigBasket cart with empty items",
             )
         }
+        sessionGate.ensureWarmed(platformId, activeWarmMode(), ORIGIN)
 
         val existingItems = readExistingCart(context, pin)
         syncSignedInAddressIfNeeded(pin)
@@ -249,10 +247,14 @@ class BigBasketConnector(
         return CheckoutHandoffDescriptor(
             platformId = platformId,
             checkoutUrl = config.deepLinks.fallbackWebUrl ?: BASKET_URL,
-            appHandoffSupport = AppHandoffSupport.CLEAR_FIRST_TIP,
+            appHandoffSupport = config.capabilities.appHandoffSupport,
             appHandoffNote = config.capabilities.appHandoffNote,
         )
     }
+
+    private fun activeWarmMode(): WarmMode =
+        httpClient.currentConfig.capabilities.warmMode.takeIf { it != WarmMode.NONE }
+            ?: WarmMode.NATIVE_HTTP_SEED
 
     override suspend fun signOut() {
         val expiredCookies = listOf(
@@ -607,13 +609,17 @@ class BigBasketConnector(
             null
         }
 
+        val missingItemsCount = lineItems.count { it.matchType == MatchType.OOS }
+        val status = if (missingItemsCount > 0) QuoteStatus.PARTIAL_OOS else QuoteStatus.READY
+
         return CartQuote(
             platformId = platformId,
-            status = QuoteStatus.READY,
+            status = status,
             quoteFreshness = QuoteFreshness.LIVE_CART_BILL,
             lineItems = lineItems,
             itemSubtotalPaise = subtotalPaise,
             mrpTotalPaise = lineItems.sumOf { it.mrpPaise * it.quantity },
+            missingItemsCount = missingItemsCount,
             fees = CartFees(
                 deliveryPaise = deliveryPaise,
                 handlingPaise = handlingPaise,
@@ -627,7 +633,7 @@ class BigBasketConnector(
             etaMinutes = context.etaMinutes,
             checkout = CartCheckoutInfo(
                 inAppWebviewReady = true,
-                appHandoffSupport = AppHandoffSupport.CLEAR_FIRST_TIP,
+                appHandoffSupport = httpClient.currentConfig.capabilities.appHandoffSupport,
                 appHandoffNote = httpClient.currentConfig.capabilities.appHandoffNote,
             ),
         )

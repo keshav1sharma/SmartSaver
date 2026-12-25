@@ -1,5 +1,6 @@
 package com.smartsaver.core.connectors
 
+import com.smartsaver.core.http.ChallengeRecovery
 import com.smartsaver.core.http.CookieBridge
 import com.smartsaver.core.http.ProviderHttpClient
 import com.smartsaver.core.model.AddressSyncMode
@@ -21,10 +22,16 @@ import com.smartsaver.core.session.HiddenWebViewWarmer
 import com.smartsaver.core.session.ProviderSessionGate
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.MockRequestHandleScope
 import io.ktor.client.engine.mock.respond
+import io.ktor.client.request.HttpRequestData
+import io.ktor.client.request.HttpResponseData
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -119,10 +126,20 @@ class InstamartConnectorTest {
         city = "Bengaluru",
     )
 
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun TestScope.mockHttpClient(
+        handler: suspend MockRequestHandleScope.(HttpRequestData) -> HttpResponseData,
+    ): HttpClient = HttpClient(MockEngine) {
+        engine {
+            dispatcher = UnconfinedTestDispatcher(testScheduler)
+            addHandler(handler)
+        }
+    }
+
     @Test
     fun numericPodIdGuardRejectsNonNumericPodIdAndAcceptsValidNumericPod() = runTest {
         var callCount = 0
-        val engine = MockEngine {
+        val client = mockHttpClient {
             callCount += 1
             val body = if (callCount == 1) {
                 """
@@ -185,7 +202,7 @@ class InstamartConnectorTest {
         val bridge = InMemoryCookieBridge(mutableMapOf("aws-waf-token" to "stale-token"))
         val warmer = RecordingWarmer()
         val connector = InstamartConnector(
-            httpClient = ProviderHttpClient(instamartConfig(), HttpClient(engine), bridge),
+            httpClient = ProviderHttpClient(instamartConfig(), client, bridge),
             sessionGate = ProviderSessionGate(warmer = warmer),
             cookieBridge = bridge,
         )
@@ -208,7 +225,7 @@ class InstamartConnectorTest {
     fun search429TriggersSingleSelectLocationRebindAndRetriesOnce() = runTest {
         val requestedUrls = mutableListOf<String>()
         var searchAttempts = 0
-        val engine = MockEngine { request ->
+        val client = mockHttpClient { request ->
             val url = request.url.toString()
             requestedUrls.add(url)
             when {
@@ -293,7 +310,7 @@ class InstamartConnectorTest {
 
         val bridge = InMemoryCookieBridge()
         val connector = InstamartConnector(
-            httpClient = ProviderHttpClient(instamartConfig(), HttpClient(engine), bridge),
+            httpClient = ProviderHttpClient(instamartConfig(), client, bridge),
             sessionGate = ProviderSessionGate(warmer = RecordingWarmer()),
             cookieBridge = bridge,
         )
@@ -325,13 +342,13 @@ class InstamartConnectorTest {
     @Test
     fun fetchLiveBillMakesZeroHttpCallsAndReturnsNull() = runTest {
         var httpCalls = 0
-        val engine = MockEngine {
+        val client = mockHttpClient {
             httpCalls += 1
             respond("{}", HttpStatusCode.OK)
         }
         val bridge = InMemoryCookieBridge()
         val connector = InstamartConnector(
-            httpClient = ProviderHttpClient(instamartConfig(), HttpClient(engine), bridge),
+            httpClient = ProviderHttpClient(instamartConfig(), client, bridge),
             sessionGate = ProviderSessionGate(warmer = RecordingWarmer()),
             cookieBridge = bridge,
         )
@@ -360,7 +377,7 @@ class InstamartConnectorTest {
     @Test
     fun syncCheckoutCartRefusesEmptyWipeAndSyncsSinglePostWithIndexedDbClearFlag() = runTest {
         val calledPaths = mutableListOf<String>()
-        val engine = MockEngine { request ->
+        val client = mockHttpClient { request ->
             val path = request.url.encodedPath
             calledPaths.add(path)
             when {
@@ -399,7 +416,7 @@ class InstamartConnectorTest {
         }
 
         val bridge = InMemoryCookieBridge()
-        val httpClient = ProviderHttpClient(instamartConfig(), HttpClient(engine), bridge)
+        val httpClient = ProviderHttpClient(instamartConfig(), client, bridge)
         val connector = InstamartConnector(
             httpClient = httpClient,
             sessionGate = ProviderSessionGate(warmer = RecordingWarmer()),
@@ -455,5 +472,104 @@ class InstamartConnectorTest {
         val genBefore = httpClient.sessionGeneration
         connector.signOut()
         assertEquals(genBefore + 1, httpClient.sessionGeneration)
+    }
+
+    @Test
+    fun search429ChallengeRequiredResetsCooldownRebindsAndRetries() = runTest {
+        val requestedUrls = mutableListOf<String>()
+        var searchAttempts = 0
+        val client = mockHttpClient { request ->
+            val url = request.url.toString()
+            requestedUrls.add(url)
+            when {
+                url.contains("search/v2") && searchAttempts == 0 -> {
+                    searchAttempts += 1
+                    respond(
+                        content = """{"statusMessage":"rate limited"}""",
+                        status = HttpStatusCode.TooManyRequests,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                }
+                url.contains("select-location/v2") -> respond(
+                    content = """
+                    {
+                      "data": {
+                        "configs": {
+                          "IM_PAGE_CONFIGS": {
+                            "configInfo": {
+                              "card": {
+                                "podDetailsList": [
+                                  {
+                                    "podId": "98765",
+                                    "priority": 1,
+                                    "serviceabilityDetails": { "serviceabilityStatus": "SERVICEABLE", "sla": 10 }
+                                  }
+                                ]
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                    """.trimIndent(),
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                )
+                url.contains("search/v2") -> {
+                    searchAttempts += 1
+                    respond(
+                        content = """
+                        {
+                          "data": {
+                            "cards": [
+                              {
+                                "card": {
+                                  "gridElements": {
+                                    "infoWithStyle": {
+                                      "items": [
+                                        {
+                                          "product_id": "PROD-777",
+                                          "display_name": "Brown Bread",
+                                          "variations": [
+                                            { "id": "ITEM-888", "spin": "SPIN-999", "offer_price": 45, "mrp": 50, "inStock": true }
+                                          ]
+                                        }
+                                      ]
+                                    }
+                                  }
+                                }
+                              }
+                            ]
+                          }
+                        }
+                        """.trimIndent(),
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                }
+                else -> error("Unexpected URL: $url")
+            }
+        }
+
+        val prodLikeConfig = instamartConfig().copy(
+            authSignals = AuthSignals(
+                expiredHttpStatuses = listOf(401),
+                challengedHttpStatuses = listOf(202, 403, 429),
+                upgradeRequiredStatuses = listOf(426),
+            ),
+        )
+        val bridge = InMemoryCookieBridge()
+        val challengeRecovery = ChallengeRecovery(cooldownMs = 60_000L)
+        val connector = InstamartConnector(
+            httpClient = ProviderHttpClient(prodLikeConfig, client, bridge, challengeRecovery = challengeRecovery),
+            sessionGate = ProviderSessionGate(warmer = RecordingWarmer()),
+            cookieBridge = bridge,
+            challengeRecovery = challengeRecovery,
+        )
+
+        val offers = connector.search("bread", StoreContext(PlatformId.INSTAMART, samplePin.addressId), samplePin)
+        assertEquals(3, requestedUrls.size)
+        assertEquals(1, offers.size)
+        assertEquals("98765", (offers.first().cartHandle as ProviderCartHandle.Instamart).storeId)
     }
 }
