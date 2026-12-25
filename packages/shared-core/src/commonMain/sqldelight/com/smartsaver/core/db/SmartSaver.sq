@@ -134,10 +134,17 @@ CREATE TABLE cached_provider_config (
 
 -- local_platform_account queries
 upsertPlatformAccount:
-INSERT OR REPLACE INTO local_platform_account(
+INSERT INTO local_platform_account(
     platform_id, status, session_generation, manual_membership_tier,
     include_wallet_credit, last_verified_at, cooldown_until
-) VALUES (?, ?, ?, ?, ?, ?, ?);
+) VALUES (?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(platform_id) DO UPDATE SET
+    status = excluded.status,
+    session_generation = excluded.session_generation,
+    manual_membership_tier = excluded.manual_membership_tier,
+    include_wallet_credit = excluded.include_wallet_credit,
+    last_verified_at = excluded.last_verified_at,
+    cooldown_until = excluded.cooldown_until;
 
 selectPlatformAccount:
 SELECT * FROM local_platform_account WHERE platform_id = ?;
@@ -149,9 +156,17 @@ WHERE platform_id = ?;
 
 -- local_delivery_address queries
 upsertDeliveryAddress:
-INSERT OR REPLACE INTO local_delivery_address(
+INSERT INTO local_delivery_address(
     local_id, label, formatted_address, lat, lng, pincode, h3_cell_res8, is_active
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?);
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(local_id) DO UPDATE SET
+    label = excluded.label,
+    formatted_address = excluded.formatted_address,
+    lat = excluded.lat,
+    lng = excluded.lng,
+    pincode = excluded.pincode,
+    h3_cell_res8 = excluded.h3_cell_res8,
+    is_active = excluded.is_active;
 
 selectDeliveryAddress:
 SELECT * FROM local_delivery_address WHERE local_id = ?;
@@ -161,11 +176,22 @@ SELECT * FROM local_delivery_address WHERE is_active = 1 LIMIT 1;
 
 -- local_store_context queries
 upsertStoreContext:
-INSERT OR REPLACE INTO local_store_context(
+INSERT INTO local_store_context(
     platform_id, address_local_id, session_generation, platform_address_id,
     store_ids_json, active_dc, is_serviceable, eta_minutes, min_order_paise,
     csrf_tokens_json, location_fingerprint, warmed_at, checked_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(platform_id, address_local_id, session_generation) DO UPDATE SET
+    platform_address_id = excluded.platform_address_id,
+    store_ids_json = excluded.store_ids_json,
+    active_dc = excluded.active_dc,
+    is_serviceable = excluded.is_serviceable,
+    eta_minutes = excluded.eta_minutes,
+    min_order_paise = excluded.min_order_paise,
+    csrf_tokens_json = excluded.csrf_tokens_json,
+    location_fingerprint = excluded.location_fingerprint,
+    warmed_at = excluded.warmed_at,
+    checked_at = excluded.checked_at;
 
 selectStoreContext:
 SELECT * FROM local_store_context
@@ -185,8 +211,12 @@ WHERE platform_id = ? AND address_local_id = ? AND session_generation = ?;
 
 -- basket & lane queries
 upsertBasket:
-INSERT OR REPLACE INTO basket(basket_id, source_platform, source_cart_hash, prior_assignment_snapshot_json)
-VALUES (?, ?, ?, ?);
+INSERT INTO basket(basket_id, source_platform, source_cart_hash, prior_assignment_snapshot_json)
+VALUES (?, ?, ?, ?)
+ON CONFLICT(basket_id) DO UPDATE SET
+    source_platform = excluded.source_platform,
+    source_cart_hash = excluded.source_cart_hash,
+    prior_assignment_snapshot_json = excluded.prior_assignment_snapshot_json;
 
 selectBasket:
 SELECT * FROM basket WHERE basket_id = ?;
@@ -219,10 +249,17 @@ SELECT * FROM shadow_cart_ledger WHERE basket_id = ? AND platform_id = ?;
 
 -- order detection queries
 upsertOrderDetectionHandoff:
-INSERT OR REPLACE INTO order_detection_handoff(
+INSERT INTO order_detection_handoff(
     handoff_id, platform_id, basket_id, baseline_order_id,
     handoff_started_at, handoff_lane_snapshot_json, status
-) VALUES (?, ?, ?, ?, ?, ?, ?);
+) VALUES (?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(handoff_id) DO UPDATE SET
+    platform_id = excluded.platform_id,
+    basket_id = excluded.basket_id,
+    baseline_order_id = excluded.baseline_order_id,
+    handoff_started_at = excluded.handoff_started_at,
+    handoff_lane_snapshot_json = excluded.handoff_lane_snapshot_json,
+    status = excluded.status;
 
 selectOrderDetectionHandoff:
 SELECT * FROM order_detection_handoff WHERE handoff_id = ?;

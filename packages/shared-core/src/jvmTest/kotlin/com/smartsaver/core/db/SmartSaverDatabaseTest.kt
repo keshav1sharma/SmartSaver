@@ -79,7 +79,6 @@ class SmartSaverDatabaseTest {
             observed_at = 1_700_000_000_300L,
         )
 
-        // Incrementing session_generation isolates new context/offers from old session.
         q.incrementSessionGeneration(status = "guest_ready", platform_id = "zepto")
         assertEquals(2L, q.selectPlatformAccount("zepto").executeAsOne().session_generation)
 
@@ -111,7 +110,6 @@ class SmartSaverDatabaseTest {
         val db = newInMemoryDb()
         val q = db.smartSaverQueries
 
-        // Inserting a store context without a parent account must fail when foreign_keys=true.
         assertFailsWith<Exception> {
             q.upsertStoreContext(
                 platform_id = "missing_store",
@@ -174,6 +172,30 @@ class SmartSaverDatabaseTest {
 
         assertEquals("pending_revert", q.selectShadowCartLedger("basket-1", "instamart").executeAsOne().state)
         assertEquals(24500L, q.selectDetectedOrdersForHandoff("ho-1").executeAsOne().paid_paise)
+    }
+
+    @Test
+    fun updatingParentRowsPreservesChildRows() {
+        val db = newInMemoryDb()
+        val q = db.smartSaverQueries
+
+        q.upsertPlatformAccount("zepto", "connected", 1, null, false, 1L, null)
+        q.upsertDeliveryAddress("addr-1", "Home", "Indiranagar", 12.97, 77.64, "560038", "8861892513fffff", true)
+        q.upsertStoreContext("zepto", "addr-1", 1, "zp-1", "[]", null, true, 10, 9900, null, "fp-1", null, 10L)
+        q.upsertStoreOffer("zepto", "addr-1", 1, "sku-1", null, 2500, 2900, true, 5, "{}", 20L)
+
+        q.upsertStoreContext("zepto", "addr-1", 1, "zp-1", "[]", null, true, 8, 9900, null, "fp-1", 30L, 40L)
+        assertEquals(1, q.selectStoreOffersForContext("zepto", "addr-1", 1).executeAsList().size)
+        assertEquals(8L, q.selectStoreContext("zepto", "addr-1", 1).executeAsOne().eta_minutes)
+
+        q.upsertBasket("b-1", "blinkit", "hash-1", null)
+        q.upsertCartLane("b-1", "zepto", "building", null, null)
+        q.upsertBasketItem("i-1", "b-1", "zepto", null, 2, "Milk 500ml", "500ml", null, null)
+
+        q.upsertBasket("b-1", "blinkit", "hash-2", "{}")
+        assertEquals(1, q.selectBasketItems("b-1").executeAsList().size)
+        assertEquals("building", q.selectCartLane("b-1", "zepto").executeAsOne().lane_status)
+        assertEquals("hash-2", q.selectBasket("b-1").executeAsOne().source_cart_hash)
     }
 
     @Test

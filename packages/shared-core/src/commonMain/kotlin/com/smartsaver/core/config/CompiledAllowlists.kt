@@ -45,6 +45,10 @@ object CompiledAllowlists {
         "jiomart",
     )
 
+    val MIN_KNOB_FLOORS: Map<PlatformId, Map<String, String>> = mapOf(
+        PlatformId.ZEPTO to mapOf("appVersion" to "18.3.0"),
+    )
+
     fun normalizeScheme(rawScheme: String): String =
         rawScheme.trim().removeSuffix("://").removeSuffix(":").lowercase()
 

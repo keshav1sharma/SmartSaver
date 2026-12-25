@@ -20,10 +20,31 @@ object ProviderConfigVerifier {
             )
         }
 
+        if (config.publishSeq < 1L) {
+            return VerificationResult.Rejected(
+                "Invalid publish_seq=${config.publishSeq} for ${config.platformId.wireName}: must be >= 1",
+            )
+        }
+
         if (storedPublishSeq != null && config.publishSeq <= storedPublishSeq) {
             return VerificationResult.Rejected(
                 "Rollback rejected for ${config.platformId.wireName}: publish_seq=${config.publishSeq} <= stored=$storedPublishSeq",
             )
+        }
+
+        val fees = config.feeSlabs
+        if (fees.minOrderPaise < 0L ||
+            fees.freeDeliveryThresholdPaise < 0L ||
+            fees.baseDeliveryFeePaise < 0L ||
+            fees.smallCartThresholdPaise < 0L ||
+            fees.smallCartFeePaise < 0L ||
+            fees.handlingFeePaise < 0L
+        ) {
+            return VerificationResult.Rejected("fee_slabs values must be non-negative")
+        }
+
+        if (config.rateLimits.maxConcurrentRequests < 1) {
+            return VerificationResult.Rejected("rate_limits.max_concurrent_requests must be >= 1")
         }
 
         if (config.allowedOrigins.isEmpty()) {
@@ -43,9 +64,14 @@ object ProviderConfigVerifier {
         }
 
         for (retryOrigin in config.failover.retryOrigins) {
-            if (!CompiledAllowlists.isOriginAllowed(config.platformId, retryOrigin)) {
+            val origin = CompiledAllowlists.extractHttpsOrigin(retryOrigin)
+            if (origin == null ||
+                retryOrigin.trim().removeSuffix("/") != origin ||
+                !CompiledAllowlists.isOriginAllowed(config.platformId, origin) ||
+                origin !in effectiveOrigins
+            ) {
                 return VerificationResult.Rejected(
-                    "Failover retry_origin $retryOrigin is not in compiled allowlist for ${config.platformId.wireName}",
+                    "Failover retry_origin $retryOrigin must be an allowlisted origin in allowed_origins for ${config.platformId.wireName}",
                 )
             }
         }
@@ -92,8 +118,21 @@ object ProviderConfigVerifier {
             }
         }
 
+        val bundledFloors = CompiledAllowlists.MIN_KNOB_FLOORS[config.platformId].orEmpty()
+        for ((name, requiredFloor) in bundledFloors) {
+            val spec = config.knobs[name]
+                ?: return VerificationResult.Rejected(
+                    "Missing required knob '$name' with bundled min_floor '$requiredFloor' for ${config.platformId.wireName}",
+                )
+            val knobError = validateKnob(name, spec, bundledMinFloor = requiredFloor)
+            if (knobError != null) {
+                return VerificationResult.Rejected(knobError)
+            }
+        }
+
         for ((name, spec) in config.knobs) {
-            val knobError = validateKnob(name, spec)
+            if (name in bundledFloors) continue
+            val knobError = validateKnob(name, spec, bundledMinFloor = null)
             if (knobError != null) {
                 return VerificationResult.Rejected(knobError)
             }
@@ -102,7 +141,7 @@ object ProviderConfigVerifier {
         return VerificationResult.Accepted(config)
     }
 
-    private fun validateKnob(name: String, spec: KnobSpec): String? {
+    private fun validateKnob(name: String, spec: KnobSpec, bundledMinFloor: String?): String? {
         val primitive = spec.value as? JsonPrimitive
             ?: return "Knob '$name' must be a scalar primitive"
 
@@ -134,7 +173,13 @@ object ProviderConfigVerifier {
                         return "Knob '$name' value '$strVal' does not match pattern '$pattern'"
                     }
                 }
-                spec.minFloor?.let { floor ->
+                val effectiveFloor = listOfNotNull(bundledMinFloor, spec.minFloor)
+                    .reduceOrNull { acc, candidate ->
+                        val cmp = compareSemver(acc, candidate)
+                            ?: return "Knob '$name' has invalid min_floor '$candidate'"
+                        if (cmp >= 0) acc else candidate
+                    }
+                effectiveFloor?.let { floor ->
                     val cmp = compareSemver(strVal, floor)
                         ?: return "Knob '$name' value '$strVal' cannot be compared to min_floor '$floor'"
                     if (cmp < 0) {

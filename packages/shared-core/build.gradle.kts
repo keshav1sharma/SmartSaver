@@ -97,6 +97,7 @@ sqldelight {
     databases {
         create("SmartSaverDatabase") {
             packageName.set("com.smartsaver.core.db")
+            dialect("app.cash.sqldelight:sqlite-3-24-dialect:${libs.versions.sqldelight.get()}")
         }
     }
 }

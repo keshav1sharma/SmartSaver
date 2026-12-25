@@ -142,6 +142,50 @@ class ProviderConfigVerifierTest {
         )
         val rejected = assertIs<VerificationResult.Rejected>(ProviderConfigVerifier.verify(downgraded))
         assertTrue(rejected.reason.contains("min_floor"))
+
+        val tamperedOmittedFloor = base.copy(
+            knobs = base.knobs + (
+                "appVersion" to KnobSpec(
+                    value = JsonPrimitive("17.9.0"),
+                    type = "regex",
+                    pattern = "^\\d+(\\.\\d+){1,3}$",
+                    minFloor = null,
+                )
+            ),
+        )
+        val tamperedRejected = assertIs<VerificationResult.Rejected>(
+            ProviderConfigVerifier.verify(tamperedOmittedFloor),
+        )
+        assertTrue(tamperedRejected.reason.contains("18.3.0"))
+
+        val tamperedLoweredFloor = base.copy(
+            knobs = base.knobs + (
+                "appVersion" to KnobSpec(
+                    value = JsonPrimitive("17.9.0"),
+                    type = "regex",
+                    pattern = "^\\d+(\\.\\d+){1,3}$",
+                    minFloor = "17.0.0",
+                )
+            ),
+        )
+        assertIs<VerificationResult.Rejected>(ProviderConfigVerifier.verify(tamperedLoweredFloor))
+    }
+
+    @Test
+    fun rejectsInvalidPublishSeqFeeSlabsRateLimitsAndRetryOrigins() {
+        val base = validZeptoConfig()
+        assertIs<VerificationResult.Rejected>(ProviderConfigVerifier.verify(base.copy(publishSeq = 0)))
+        assertIs<VerificationResult.Rejected>(
+            ProviderConfigVerifier.verify(base.copy(feeSlabs = base.feeSlabs.copy(handlingFeePaise = -1))),
+        )
+        assertIs<VerificationResult.Rejected>(
+            ProviderConfigVerifier.verify(base.copy(rateLimits = base.rateLimits.copy(maxConcurrentRequests = 0))),
+        )
+        assertIs<VerificationResult.Rejected>(
+            ProviderConfigVerifier.verify(
+                base.copy(failover = FailoverConfig(retryOrigins = listOf("https://www.zepto.com/api"))),
+            ),
+        )
     }
 
     @Test
