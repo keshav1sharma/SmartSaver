@@ -1,0 +1,1 @@
+# SmartSaver Android release rules

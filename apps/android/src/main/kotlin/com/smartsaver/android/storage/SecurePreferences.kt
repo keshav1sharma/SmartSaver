@@ -1,0 +1,128 @@
+package com.smartsaver.android.storage
+
+import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.smartsaver.core.model.PlatformId
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import java.security.KeyStore
+import java.util.Base64
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+private val Context.smartSaverDataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "smartsaver_secure_prefs",
+)
+
+interface AesGcmCipher {
+    fun encrypt(plaintext: String): String
+    fun decrypt(ciphertext: String): String?
+}
+
+class AndroidKeystoreAesGcmCipher(
+    private val keyAlias: String = DEFAULT_KEY_ALIAS,
+) : AesGcmCipher {
+
+    override fun encrypt(plaintext: String): String {
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
+        val iv = cipher.iv
+        val encrypted = cipher.doFinal(plaintext.toByteArray(Charsets.UTF_8))
+        val encoder = Base64.getEncoder()
+        return "${encoder.encodeToString(iv)}:${encoder.encodeToString(encrypted)}"
+    }
+
+    override fun decrypt(ciphertext: String): String? {
+        val parts = ciphertext.split(":", limit = 2)
+        if (parts.size != 2) return null
+        return runCatching {
+            val decoder = Base64.getDecoder()
+            val iv = decoder.decode(parts[0])
+            val payload = decoder.decode(parts[1])
+            val cipher = Cipher.getInstance(TRANSFORMATION)
+            cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(GCM_TAG_BITS, iv))
+            String(cipher.doFinal(payload), Charsets.UTF_8)
+        }.getOrNull()
+    }
+
+    private fun getOrCreateKey(): SecretKey {
+        val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+        (keyStore.getKey(keyAlias, null) as? SecretKey)?.let { return it }
+
+        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
+        val spec = KeyGenParameterSpec.Builder(
+            keyAlias,
+            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
+        )
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setKeySize(256)
+            .build()
+        generator.init(spec)
+        return generator.generateKey()
+    }
+
+    companion object {
+        const val ANDROID_KEYSTORE = "AndroidKeyStore"
+        const val DEFAULT_KEY_ALIAS = "smartsaver_prefs_aes_gcm"
+        private const val TRANSFORMATION = "AES/GCM/NoPadding"
+        private const val GCM_TAG_BITS = 128
+    }
+}
+
+class SecurePreferences(
+    private val dataStore: DataStore<Preferences>,
+    private val cipher: AesGcmCipher = AndroidKeystoreAesGcmCipher(),
+) {
+    constructor(context: Context) : this(context.smartSaverDataStore, AndroidKeystoreAesGcmCipher())
+
+    suspend fun putEncryptedString(key: String, value: String) {
+        val prefKey = stringPreferencesKey(key)
+        val encoded = cipher.encrypt(value)
+        dataStore.edit { prefs -> prefs[prefKey] = encoded }
+    }
+
+    suspend fun getEncryptedString(key: String): String? {
+        val prefKey = stringPreferencesKey(key)
+        val encoded = dataStore.data.first()[prefKey] ?: return null
+        return cipher.decrypt(encoded)
+    }
+
+    fun observeEncryptedString(key: String): Flow<String?> {
+        val prefKey = stringPreferencesKey(key)
+        return dataStore.data.map { prefs -> prefs[prefKey]?.let(cipher::decrypt) }
+    }
+
+    suspend fun remove(key: String) {
+        val prefKey = stringPreferencesKey(key)
+        dataStore.edit { prefs -> prefs.remove(prefKey) }
+    }
+
+    suspend fun getSessionGeneration(platformId: PlatformId): Long {
+        val prefKey = sessionGenerationKey(platformId)
+        return dataStore.data.first()[prefKey] ?: 0L
+    }
+
+    suspend fun incrementSessionGeneration(platformId: PlatformId): Long {
+        val prefKey = sessionGenerationKey(platformId)
+        var next = 0L
+        dataStore.edit { prefs ->
+            next = (prefs[prefKey] ?: 0L) + 1L
+            prefs[prefKey] = next
+        }
+        return next
+    }
+
+    private fun sessionGenerationKey(platformId: PlatformId) =
+        longPreferencesKey("session_generation_${platformId.wireName}")
+}
