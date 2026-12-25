@@ -199,7 +199,7 @@ _PROMO_SUFFIX_RE = re.compile(
 _PROMO_PCT_RE = re.compile(r"(?:\+?\s*\d+\s*%\s*extra|\bbuy\s+\d+\s+get\s+\d+\s+free\b)", re.I)
 
 _RANGE_RE = re.compile(
-    rf"(\d+(?:\.\d+)?)\s*({_UNIT_PATTERN})?\s*[-–to]+\s*(\d+(?:\.\d+)?)\s*({_UNIT_PATTERN})\b",
+    rf"(\d+(?:\.\d+)?)\s*({_UNIT_PATTERN})?\s*(?:[-–]|\bto\b)\s*(\d+(?:\.\d+)?)\s*({_UNIT_PATTERN})\b",
     re.IGNORECASE,
 )
 _MULTIPACK_FRONT_RE = re.compile(

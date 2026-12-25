@@ -44,12 +44,12 @@ def get_match_judge_provider(
     if provider == "openai":
         return OpenAIMatchJudgeProvider(
             api_key=settings.openai_api_key,
-            model=settings.openai_judge_model,
+            model=settings.match_judge_model or settings.openai_judge_model,
         )
     if provider == "gemini":
         return GeminiMatchJudgeProvider(
             api_key=settings.gemini_api_key,
-            model=settings.gemini_judge_model,
+            model=settings.match_judge_model or settings.gemini_judge_model,
         )
     return NoopMatchJudgeProvider()
 

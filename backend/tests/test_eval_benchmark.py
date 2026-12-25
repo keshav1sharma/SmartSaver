@@ -20,7 +20,7 @@ def test_indian_grocery_eval_benchmark() -> None:
     for row in pairs:
         pa = parse_sku(row["title_a"], row["pack_a"])
         pb = parse_sku(row["title_b"], row["pack_b"])
-        res = compare_parsed_skus(pa, pb, min_name_similarity=70.0)
+        res = compare_parsed_skus(pa, pb)
 
         if res.compatible == row["expected_match"]:
             total_correct += 1

@@ -36,8 +36,9 @@ class GeminiMatchJudgeProvider(MatchJudgeProvider):
         prompt = build_judge_prompt(pair)
         url = (
             f"https://generativelanguage.googleapis.com/v1beta/models/"
-            f"{self.model}:generateContent?key={self.api_key}"
+            f"{self.model}:generateContent"
         )
+        headers = {"x-goog-api-key": self.api_key}
         payload = {
             "contents": [{"parts": [{"text": prompt}]}],
             "generationConfig": {
@@ -47,7 +48,7 @@ class GeminiMatchJudgeProvider(MatchJudgeProvider):
         }
         try:
             async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
-                resp = await client.post(url, json=payload)
+                resp = await client.post(url, json=payload, headers=headers)
                 resp.raise_for_status()
                 body = resp.json()
             text = body["candidates"][0]["content"]["parts"][0]["text"]

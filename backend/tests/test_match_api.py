@@ -316,7 +316,6 @@ async def test_feedback_quorum_promotion_and_anti_merge_block(
     assert r1.json()["status"] == "pending"
     assert r1.json()["attested_report_count"] == 1
 
-    # Duplicate report from same device must not increment count
     r1_dup = await client.post(
         "/v1/match/feedback", json=fb_payload, headers={"X-Device-Id": "dev-1"}
     )
