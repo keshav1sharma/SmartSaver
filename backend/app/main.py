@@ -7,12 +7,18 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.router import v1_router
+from app.config import get_settings
 from app.db.session import dispose_engine, get_db_session, get_session_factory
+from app.matching.providers import get_daily_spend_guard
 from app.schemas.configs import HealthResponse
+from app.security.rate_limit import get_rate_limiter
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    settings = get_settings()
+    get_rate_limiter().configure(settings.match_rate_limit_per_min)
+    get_daily_spend_guard().configure(settings.match_daily_usd_cap)
     get_session_factory()
     try:
         yield
