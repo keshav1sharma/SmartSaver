@@ -1,0 +1,286 @@
+import kotlin.Boolean;
+
+CREATE TABLE local_platform_account (
+    platform_id TEXT NOT NULL PRIMARY KEY,
+    status TEXT NOT NULL DEFAULT 'guest_ready',
+    session_generation INTEGER NOT NULL DEFAULT 0,
+    manual_membership_tier TEXT,
+    include_wallet_credit INTEGER AS Boolean NOT NULL DEFAULT 0,
+    last_verified_at INTEGER,
+    cooldown_until INTEGER
+);
+
+CREATE TABLE local_delivery_address (
+    local_id TEXT NOT NULL PRIMARY KEY,
+    label TEXT NOT NULL,
+    formatted_address TEXT NOT NULL,
+    lat REAL NOT NULL,
+    lng REAL NOT NULL,
+    pincode TEXT NOT NULL,
+    h3_cell_res8 TEXT NOT NULL,
+    is_active INTEGER AS Boolean NOT NULL DEFAULT 0
+);
+
+CREATE TABLE local_store_context (
+    platform_id TEXT NOT NULL,
+    address_local_id TEXT NOT NULL,
+    session_generation INTEGER NOT NULL,
+    platform_address_id TEXT,
+    store_ids_json TEXT NOT NULL DEFAULT '[]',
+    active_dc TEXT,
+    is_serviceable INTEGER AS Boolean NOT NULL DEFAULT 0,
+    eta_minutes INTEGER,
+    min_order_paise INTEGER,
+    csrf_tokens_json TEXT,
+    location_fingerprint TEXT NOT NULL,
+    warmed_at INTEGER,
+    checked_at INTEGER NOT NULL,
+    PRIMARY KEY (platform_id, address_local_id, session_generation),
+    FOREIGN KEY (platform_id) REFERENCES local_platform_account(platform_id) ON DELETE CASCADE,
+    FOREIGN KEY (address_local_id) REFERENCES local_delivery_address(local_id) ON DELETE CASCADE
+);
+
+CREATE TABLE local_store_offer (
+    platform_id TEXT NOT NULL,
+    address_local_id TEXT NOT NULL,
+    session_generation INTEGER NOT NULL,
+    catalog_id TEXT NOT NULL,
+    canonical_sku_id TEXT,
+    selling_price_paise INTEGER NOT NULL,
+    mrp_paise INTEGER NOT NULL,
+    in_stock INTEGER AS Boolean NOT NULL DEFAULT 1,
+    max_qty INTEGER,
+    cart_handle_json TEXT NOT NULL,
+    observed_at INTEGER NOT NULL,
+    PRIMARY KEY (platform_id, address_local_id, session_generation, catalog_id),
+    FOREIGN KEY (platform_id, address_local_id, session_generation)
+        REFERENCES local_store_context(platform_id, address_local_id, session_generation)
+        ON DELETE CASCADE
+);
+
+CREATE TABLE basket (
+    basket_id TEXT NOT NULL PRIMARY KEY,
+    source_platform TEXT,
+    source_cart_hash TEXT,
+    prior_assignment_snapshot_json TEXT
+);
+
+CREATE TABLE cart_lane (
+    basket_id TEXT NOT NULL,
+    platform_id TEXT NOT NULL,
+    lane_status TEXT NOT NULL DEFAULT 'building',
+    last_quote_json TEXT,
+    cart_swaps_json TEXT,
+    PRIMARY KEY (basket_id, platform_id),
+    FOREIGN KEY (basket_id) REFERENCES basket(basket_id) ON DELETE CASCADE
+);
+
+CREATE TABLE basket_item (
+    item_id TEXT NOT NULL PRIMARY KEY,
+    basket_id TEXT NOT NULL,
+    assigned_platform_id TEXT,
+    canonical_sku_id TEXT,
+    desired_qty INTEGER NOT NULL,
+    raw_title TEXT NOT NULL,
+    pack_text TEXT,
+    cart_handle_json TEXT,
+    chosen_substitutes_by_platform TEXT,
+    FOREIGN KEY (basket_id) REFERENCES basket(basket_id) ON DELETE CASCADE
+);
+
+CREATE TABLE shadow_cart_ledger (
+    basket_id TEXT NOT NULL,
+    platform_id TEXT NOT NULL,
+    pre_existing_cart_policy TEXT NOT NULL,
+    pre_existing_items_snapshot TEXT,
+    mirrored_mutations TEXT,
+    state TEXT NOT NULL DEFAULT 'clean',
+    PRIMARY KEY (basket_id, platform_id),
+    FOREIGN KEY (basket_id) REFERENCES basket(basket_id) ON DELETE CASCADE
+);
+
+CREATE TABLE order_detection_handoff (
+    handoff_id TEXT NOT NULL PRIMARY KEY,
+    platform_id TEXT NOT NULL,
+    basket_id TEXT NOT NULL,
+    baseline_order_id TEXT,
+    handoff_started_at INTEGER NOT NULL,
+    handoff_lane_snapshot_json TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'polling',
+    FOREIGN KEY (basket_id) REFERENCES basket(basket_id) ON DELETE CASCADE
+);
+
+CREATE TABLE detected_order (
+    id TEXT NOT NULL PRIMARY KEY,
+    handoff_id TEXT,
+    platform_id TEXT NOT NULL,
+    external_order_id TEXT NOT NULL,
+    classification TEXT NOT NULL,
+    value_coverage_ratio REAL,
+    paid_paise INTEGER,
+    estimated_savings_paise INTEGER,
+    detected_at INTEGER NOT NULL,
+    FOREIGN KEY (handoff_id) REFERENCES order_detection_handoff(handoff_id) ON DELETE SET NULL
+);
+
+CREATE TABLE cached_provider_config (
+    platform_id TEXT NOT NULL PRIMARY KEY,
+    schema_version INTEGER NOT NULL,
+    publish_seq INTEGER NOT NULL,
+    config_json TEXT NOT NULL,
+    etag TEXT,
+    verified_at INTEGER NOT NULL
+);
+
+-- local_platform_account queries
+upsertPlatformAccount:
+INSERT INTO local_platform_account(
+    platform_id, status, session_generation, manual_membership_tier,
+    include_wallet_credit, last_verified_at, cooldown_until
+) VALUES (?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(platform_id) DO UPDATE SET
+    status = excluded.status,
+    session_generation = excluded.session_generation,
+    manual_membership_tier = excluded.manual_membership_tier,
+    include_wallet_credit = excluded.include_wallet_credit,
+    last_verified_at = excluded.last_verified_at,
+    cooldown_until = excluded.cooldown_until;
+
+selectPlatformAccount:
+SELECT * FROM local_platform_account WHERE platform_id = ?;
+
+incrementSessionGeneration:
+UPDATE local_platform_account
+SET session_generation = session_generation + 1, status = ?
+WHERE platform_id = ?;
+
+-- local_delivery_address queries
+upsertDeliveryAddress:
+INSERT INTO local_delivery_address(
+    local_id, label, formatted_address, lat, lng, pincode, h3_cell_res8, is_active
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(local_id) DO UPDATE SET
+    label = excluded.label,
+    formatted_address = excluded.formatted_address,
+    lat = excluded.lat,
+    lng = excluded.lng,
+    pincode = excluded.pincode,
+    h3_cell_res8 = excluded.h3_cell_res8,
+    is_active = excluded.is_active;
+
+selectDeliveryAddress:
+SELECT * FROM local_delivery_address WHERE local_id = ?;
+
+selectActiveDeliveryAddress:
+SELECT * FROM local_delivery_address WHERE is_active = 1 LIMIT 1;
+
+-- local_store_context queries
+upsertStoreContext:
+INSERT INTO local_store_context(
+    platform_id, address_local_id, session_generation, platform_address_id,
+    store_ids_json, active_dc, is_serviceable, eta_minutes, min_order_paise,
+    csrf_tokens_json, location_fingerprint, warmed_at, checked_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(platform_id, address_local_id, session_generation) DO UPDATE SET
+    platform_address_id = excluded.platform_address_id,
+    store_ids_json = excluded.store_ids_json,
+    active_dc = excluded.active_dc,
+    is_serviceable = excluded.is_serviceable,
+    eta_minutes = excluded.eta_minutes,
+    min_order_paise = excluded.min_order_paise,
+    csrf_tokens_json = excluded.csrf_tokens_json,
+    location_fingerprint = excluded.location_fingerprint,
+    warmed_at = excluded.warmed_at,
+    checked_at = excluded.checked_at;
+
+selectStoreContext:
+SELECT * FROM local_store_context
+WHERE platform_id = ? AND address_local_id = ? AND session_generation = ?;
+
+-- local_store_offer queries
+upsertStoreOffer:
+INSERT OR REPLACE INTO local_store_offer(
+    platform_id, address_local_id, session_generation, catalog_id,
+    canonical_sku_id, selling_price_paise, mrp_paise, in_stock, max_qty,
+    cart_handle_json, observed_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+selectStoreOffersForContext:
+SELECT * FROM local_store_offer
+WHERE platform_id = ? AND address_local_id = ? AND session_generation = ?;
+
+-- basket & lane queries
+upsertBasket:
+INSERT INTO basket(basket_id, source_platform, source_cart_hash, prior_assignment_snapshot_json)
+VALUES (?, ?, ?, ?)
+ON CONFLICT(basket_id) DO UPDATE SET
+    source_platform = excluded.source_platform,
+    source_cart_hash = excluded.source_cart_hash,
+    prior_assignment_snapshot_json = excluded.prior_assignment_snapshot_json;
+
+selectBasket:
+SELECT * FROM basket WHERE basket_id = ?;
+
+upsertCartLane:
+INSERT OR REPLACE INTO cart_lane(basket_id, platform_id, lane_status, last_quote_json, cart_swaps_json)
+VALUES (?, ?, ?, ?, ?);
+
+selectCartLane:
+SELECT * FROM cart_lane WHERE basket_id = ? AND platform_id = ?;
+
+upsertBasketItem:
+INSERT OR REPLACE INTO basket_item(
+    item_id, basket_id, assigned_platform_id, canonical_sku_id, desired_qty,
+    raw_title, pack_text, cart_handle_json, chosen_substitutes_by_platform
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+selectBasketItems:
+SELECT * FROM basket_item WHERE basket_id = ?;
+
+-- shadow_cart_ledger queries
+upsertShadowCartLedger:
+INSERT OR REPLACE INTO shadow_cart_ledger(
+    basket_id, platform_id, pre_existing_cart_policy, pre_existing_items_snapshot,
+    mirrored_mutations, state
+) VALUES (?, ?, ?, ?, ?, ?);
+
+selectShadowCartLedger:
+SELECT * FROM shadow_cart_ledger WHERE basket_id = ? AND platform_id = ?;
+
+-- order detection queries
+upsertOrderDetectionHandoff:
+INSERT INTO order_detection_handoff(
+    handoff_id, platform_id, basket_id, baseline_order_id,
+    handoff_started_at, handoff_lane_snapshot_json, status
+) VALUES (?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(handoff_id) DO UPDATE SET
+    platform_id = excluded.platform_id,
+    basket_id = excluded.basket_id,
+    baseline_order_id = excluded.baseline_order_id,
+    handoff_started_at = excluded.handoff_started_at,
+    handoff_lane_snapshot_json = excluded.handoff_lane_snapshot_json,
+    status = excluded.status;
+
+selectOrderDetectionHandoff:
+SELECT * FROM order_detection_handoff WHERE handoff_id = ?;
+
+upsertDetectedOrder:
+INSERT OR REPLACE INTO detected_order(
+    id, handoff_id, platform_id, external_order_id, classification,
+    value_coverage_ratio, paid_paise, estimated_savings_paise, detected_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+selectDetectedOrdersForHandoff:
+SELECT * FROM detected_order WHERE handoff_id = ?;
+
+-- cached_provider_config queries
+upsertCachedProviderConfig:
+INSERT OR REPLACE INTO cached_provider_config(
+    platform_id, schema_version, publish_seq, config_json, etag, verified_at
+) VALUES (?, ?, ?, ?, ?, ?);
+
+selectCachedProviderConfig:
+SELECT * FROM cached_provider_config WHERE platform_id = ?;
+
+selectAllCachedProviderConfigs:
+SELECT * FROM cached_provider_config ORDER BY platform_id;
