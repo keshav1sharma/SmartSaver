@@ -1,0 +1,51 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: smartsaver-postgres
+    environment:
+      POSTGRES_USER: smartsaver
+      POSTGRES_PASSWORD: smartsaver
+      POSTGRES_DB: smartsaver
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U smartsaver -d smartsaver"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: smartsaver-redis
+    profiles: ["m3"]
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  timescaledb:
+    image: timescale/timescaledb:latest-pg16
+    container_name: smartsaver-timescaledb
+    profiles: ["m3"]
+    environment:
+      POSTGRES_USER: smartsaver
+      POSTGRES_PASSWORD: smartsaver
+      POSTGRES_DB: smartsaver_metrics
+    ports:
+      - "5433:5432"
+    volumes:
+      - timescale_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U smartsaver -d smartsaver_metrics"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  postgres_data:
+  timescale_data:
