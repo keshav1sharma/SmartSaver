@@ -233,13 +233,24 @@ class ProviderHttpClient(
         val challengedStatuses = postConfig.authSignals.challengedHttpStatuses.ifEmpty {
             listOf(DEFAULT_CHALLENGE_STATUS)
         }
-        if (response.statusCode in challengedStatuses) {
+        val challengeHeaderReason = detectChallengeHeader(response)
+        val isHtmlChallengeOn403 = response.statusCode == HTTP_FORBIDDEN &&
+            expectJson &&
+            postConfig.authSignals.detectHtmlOnJson &&
+            looksLikeHtml(response)
+        if (response.statusCode in challengedStatuses || challengeHeaderReason != null || isHtmlChallengeOn403) {
+            val reason = challengeHeaderReason
+                ?: if (isHtmlChallengeOn403) {
+                    "HTML challenge response on HTTP 403"
+                } else {
+                    "Challenged status ${response.statusCode}"
+                }
             if (challengeRetried || silentWarmRefresh == null) {
                 challengeRecovery.recordChallengeFailure(postConfig.platformId)
                 throw ProviderHttpException.ChallengeRequired(
                     platformId = postConfig.platformId,
                     statusCode = response.statusCode,
-                    reason = "Challenged status ${response.statusCode}",
+                    reason = reason,
                 )
             }
             val recovered = challengeRecovery.attemptRecovery(
@@ -331,6 +342,24 @@ class ProviderHttpClient(
         return origin
     }
 
+    private fun detectChallengeHeader(response: ProviderHttpResponse): String? {
+        val cfMitigated = response.headers.entries
+            .firstOrNull { (k, _) -> k.equals("cf-mitigated", ignoreCase = true) }
+            ?.value
+            ?.joinToString(",")
+        if (cfMitigated?.contains("challenge", ignoreCase = true) == true) {
+            return "Cloudflare challenge header (cf-mitigated: $cfMitigated)"
+        }
+        val amznWafAction = response.headers.entries
+            .firstOrNull { (k, _) -> k.equals("x-amzn-waf-action", ignoreCase = true) }
+            ?.value
+            ?.joinToString(",")
+        if (amznWafAction?.contains("challenge", ignoreCase = true) == true) {
+            return "AWS WAF challenge header (x-amzn-waf-action: $amznWafAction)"
+        }
+        return null
+    }
+
     private fun looksLikeHtml(response: ProviderHttpResponse): Boolean {
         val contentType = response.headers.entries
             .firstOrNull { (k, _) -> k.equals(HttpHeaders.ContentType, ignoreCase = true) }
@@ -347,6 +376,7 @@ class ProviderHttpClient(
     companion object {
         const val DEFAULT_CHALLENGE_STATUS: Int = 202
         const val DEFAULT_UPGRADE_REQUIRED_STATUS: Int = 426
+        private const val HTTP_FORBIDDEN: Int = 403
         const val MIN_UPGRADE_JITTER_MS: Long = 2_000L
         const val MAX_UPGRADE_JITTER_MS: Long = 8_000L
     }

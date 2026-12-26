@@ -80,10 +80,16 @@ class JioMartConnector(
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return emptyList()
 
+        val resolvedStoreId = if (context.darkStoreId.isNullOrBlank()) {
+            runCatching { checkServiceabilityAndEta(pin).darkStoreId }.getOrNull()
+        } else {
+            context.darkStoreId
+        }
+        if (resolvedStoreId.isNullOrBlank()) return emptyList()
+
         return sessionGate.execute(platformId, activeWarmMode(), ORIGIN) {
             val pageSize = knobInt("searchPageSize", DEFAULT_SEARCH_PAGE_SIZE).coerceIn(1, 100)
-            val storeFilter = context.darkStoreId?.takeIf { it.isNotBlank() }?.let { ":::store_ids:$it" }.orEmpty()
-            val filterParam = "journey:quickcommerce$storeFilter".encodeURLParameter()
+            val filterParam = "journey:quickcommerce:::store_ids:$resolvedStoreId".encodeURLParameter()
             val url = "$ORIGIN/ext/vertex/application/api/v1.0/products" +
                 "?f=$filterParam&page_id=*&page_size=$pageSize&q=${trimmed.encodeURLParameter()}"
 

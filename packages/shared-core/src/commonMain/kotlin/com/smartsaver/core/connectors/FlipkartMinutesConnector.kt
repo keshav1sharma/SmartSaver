@@ -162,7 +162,17 @@ class FlipkartMinutesConnector(
                     }
                 }
 
-                val parsed = parseSearchPage(response.body)
+                var parsed = parseSearchPage(response.body)
+                if (parsed.isLocationRedirect && !udRefreshed) {
+                    udRefreshed = true
+                    ensureUd(pin, forceRefresh = true)
+                    val retryResp = executeOnRome(
+                        method = HttpMethod.Post,
+                        pathAndQuery = PAGE_FETCH_PATH,
+                        body = body,
+                    )
+                    parsed = parseSearchPage(retryResp.body)
+                }
                 for (offer in parsed.offers) {
                     if (seenIds.add(offer.catalogId)) {
                         offers.add(offer)
@@ -625,6 +635,7 @@ class FlipkartMinutesConnector(
         val offers: List<StoreOffer>,
         val hasMorePages: Boolean,
         val paginationContextMap: JsonObject?,
+        val isLocationRedirect: Boolean = false,
     )
 
     private fun parseSearchPage(rawBody: String): ParsedSearchPage {
@@ -637,8 +648,21 @@ class FlipkartMinutesConnector(
         val paginationContextMap = resp["paginationContextMap"]?.asObjectOrNull()
             ?: pageData?.get("paginationContextMap")?.asObjectOrNull()
 
+        val pageMeta = resp["pageMeta"]?.asObjectOrNull()
+        val redirection = pageMeta?.get("redirectionObject")?.asObjectOrNull()
+        val redirectStatus = redirection?.get("statusCode")?.asIntOrNull()
+        val redirectScreen = redirection?.get("redirectionAction")?.asObjectOrNull()
+            ?.get("params")?.asObjectOrNull()
+            ?.get("screenName")?.asStringOrNull()
+        val redirectUrl = redirection?.get("url")?.asStringOrNull()
+
         val offers = mutableListOf<StoreOffer>()
         val slots = resp["slots"]?.asArrayOrNull().orEmpty()
+        val isLocationRedirect = slots.isEmpty() && (
+            redirectStatus == 302 ||
+                redirectScreen.equals("HYPERLOCAL_PREVIEW_PAGE", ignoreCase = true) ||
+                redirectUrl?.contains("hyperlocal-preview-page", ignoreCase = true) == true
+            )
         for (slotElement in slots) {
             val slotObj = slotElement.asObjectOrNull() ?: continue
             val widget = slotObj["widget"]?.asObjectOrNull() ?: continue
@@ -661,7 +685,7 @@ class FlipkartMinutesConnector(
                 }
             }
         }
-        return ParsedSearchPage(offers, hasMorePages, paginationContextMap)
+        return ParsedSearchPage(offers, hasMorePages, paginationContextMap, isLocationRedirect)
     }
 
     private fun parseProductOffer(info: JsonObject): StoreOffer? {

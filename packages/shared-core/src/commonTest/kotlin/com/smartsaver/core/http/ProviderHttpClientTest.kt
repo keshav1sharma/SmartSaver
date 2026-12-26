@@ -329,4 +329,80 @@ class ProviderHttpClientTest {
         assertEquals(10L, client.currentConfig.publishSeq)
         assertEquals(initial.allowedOrigins, client.currentConfig.allowedOrigins)
     }
+
+    @Test
+    fun http403WithCfMitigatedChallengeRoutesToChallengeRecoveryInsteadOfSessionExpired() = runTest {
+        var warmCalls = 0
+        val bridge = FakeCookieBridge(jarSnapshot = "before")
+        val recovery = ChallengeRecovery(cooldownMs = 600_000L)
+        val config = zeptoConfig().copy(
+            authSignals = AuthSignals(
+                expiredHttpStatuses = listOf(401, 403),
+                detectHtmlOnJson = true,
+                challengedHttpStatuses = listOf(202, 429),
+                upgradeRequiredStatuses = listOf(426),
+            ),
+        )
+        val engine = MockEngine {
+            respond(
+                content = "<!DOCTYPE html><html><body>Just a moment...</body></html>",
+                status = HttpStatusCode.Forbidden,
+                headers = headersOf(
+                    HttpHeaders.ContentType to listOf("text/html; charset=UTF-8"),
+                    "cf-mitigated" to listOf("challenge"),
+                ),
+            )
+        }
+        val client = ProviderHttpClient(
+            initialConfig = config,
+            httpClient = HttpClient(engine),
+            cookieBridge = bridge,
+            challengeRecovery = recovery,
+            silentWarmRefresh = {
+                warmCalls += 1
+                bridge.jarSnapshot = "after-$warmCalls"
+            },
+        )
+
+        assertFailsWith<ProviderHttpException.ChallengeRequired> {
+            client.get("https://www.zepto.com/api/search", expectJson = true)
+        }
+        assertEquals(1, warmCalls)
+        assertTrue(recovery.isInCooldown(PlatformId.ZEPTO))
+    }
+
+    @Test
+    fun amazonWafChallengeHeaderRoutesToChallengeRequired() = runTest {
+        val bridge = FakeCookieBridge()
+        val recovery = ChallengeRecovery(cooldownMs = 600_000L)
+        val config = zeptoConfig().copy(
+            authSignals = AuthSignals(
+                expiredHttpStatuses = listOf(401, 403),
+                detectHtmlOnJson = true,
+                challengedHttpStatuses = listOf(429),
+                upgradeRequiredStatuses = listOf(426),
+            ),
+        )
+        val engine = MockEngine {
+            respond(
+                content = "<!DOCTYPE html><html><body>Verify</body></html>",
+                status = HttpStatusCode.Forbidden,
+                headers = headersOf(
+                    HttpHeaders.ContentType to listOf("text/html"),
+                    "x-amzn-waf-action" to listOf("challenge"),
+                ),
+            )
+        }
+        val client = ProviderHttpClient(
+            initialConfig = config,
+            httpClient = HttpClient(engine),
+            cookieBridge = bridge,
+            challengeRecovery = recovery,
+        )
+
+        val ex = assertFailsWith<ProviderHttpException.ChallengeRequired> {
+            client.get("https://www.zepto.com/api/search", expectJson = true)
+        }
+        assertTrue(ex.message.orEmpty().contains("Challenge required"))
+    }
 }

@@ -519,35 +519,55 @@ class AmazonNowConnector(
 
     private fun parseSearchOffers(rawBody: String, fallbackStoreId: String?): List<StoreOffer> {
         val root = parseJsonObject(rawBody)
-        val products = root["data"]?.asObjectOrNull()
+        val searchResponse = root["data"]?.asObjectOrNull()
             ?.get("searchResponse")?.asObjectOrNull()
-            ?.get("products")?.asArrayOrNull()
-            .orEmpty()
+        val products = searchResponse?.get("products")?.asArrayOrNull().orEmpty()
+        val metadataStoreId = searchResponse?.get("metadata")?.asObjectOrNull()
+            ?.get("stores")?.asArrayOrNull()
+            ?.firstOrNull()?.asObjectOrNull()
+            ?.get("storeId")?.asStringOrNull()
+        val defaultStoreId = metadataStoreId ?: fallbackStoreId.orEmpty()
 
         val offers = mutableListOf<StoreOffer>()
         for (el in products) {
             val obj = el.asObjectOrNull() ?: continue
             val asin = obj["asin"]?.asStringOrNull() ?: continue
             val offerId = obj["offerId"]?.asStringOrNull() ?: ""
-            val title = obj["title"]?.asStringOrNull() ?: continue
-            val storeId = obj["storeId"]?.asStringOrNull() ?: fallbackStoreId.orEmpty()
+            val title = obj["title"]?.asStringOrNull()?.takeIf { it.isNotBlank() }
+                ?: obj["shortTitle"]?.asStringOrNull()?.takeIf { it.isNotBlank() }
+                ?: obj["productTitle"]?.asStringOrNull()?.takeIf { it.isNotBlank() }
+                ?: continue
+            val storeId = obj["storeId"]?.asStringOrNull()
+                ?: obj["offerStoreId"]?.asStringOrNull()
+                ?: defaultStoreId
             val packText = obj["packSize"]?.asStringOrNull() ?: ""
             val brand = obj["brand"]?.asStringOrNull()
 
             val pricePaise = obj["pricePaise"]?.asLongOrNull()
                 ?: rupeesToPaise(
-                    obj["price"]?.asDoubleOrNull()
+                    obj["buyingPrice"]?.asObjectOrNull()?.get("amount")?.asDoubleOrNull()
+                        ?: obj["price"]?.asDoubleOrNull()
                         ?: obj["ourPrice"]?.asDoubleOrNull()
                         ?: obj["priceToPay"]?.asDoubleOrNull(),
                 )
                 ?: continue
             val mrpPaise = obj["mrpPaise"]?.asLongOrNull()
-                ?: rupeesToPaise(obj["mrp"]?.asDoubleOrNull() ?: obj["listPrice"]?.asDoubleOrNull())
+                ?: rupeesToPaise(
+                    obj["listPrice"]?.asObjectOrNull()?.get("amount")?.asDoubleOrNull()
+                        ?: obj["mrp"]?.asDoubleOrNull()
+                        ?: obj["listPrice"]?.asDoubleOrNull(),
+                )
                 ?: pricePaise
 
             val availabilityType = obj["availability"]?.asObjectOrNull()?.get("type")?.asStringOrNull()
-            val inStock = availabilityType == null || !availabilityType.equals("OUT_OF_STOCK", ignoreCase = true)
-            val imageUrl = obj["imageUrl"]?.asStringOrNull()
+            val inStock = if (availabilityType != null) {
+                availabilityType.equals("IN_STOCK", ignoreCase = true)
+            } else {
+                obj["inStock"]?.asBooleanOrNull() ?: true
+            }
+            val imageUrl = obj["heroImage"]?.asObjectOrNull()?.get("highResImageUrl")?.asStringOrNull()
+                ?: obj["productImages"]?.asArrayOrNull()?.firstOrNull()?.asObjectOrNull()?.get("highResImageUrl")?.asStringOrNull()
+                ?: obj["imageUrl"]?.asStringOrNull()
 
             offers.add(
                 StoreOffer(

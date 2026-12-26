@@ -588,4 +588,110 @@ class FlipkartMinutesConnectorTest {
             failingConnector.checkServiceabilityAndEta(samplePin)
         }
     }
+
+    @Test
+    fun hyperlocalPreviewRedirectTriggersSingleUdRefreshAndParsesOffers() = runTest {
+        val cookieBridge = InMemoryCookieBridge(mutableMapOf("ud" to "u".repeat(210)))
+        var locationUpdateCalls = 0
+        var pageFetchCalls = 0
+
+        val client = mockHttpClient { request ->
+            val path = request.url.encodedPath
+            when {
+                path.endsWith("/api/4/location/update") -> {
+                    locationUpdateCalls += 1
+                    respond(
+                        content = """{"RESPONSE":{"currentPincode":"560001"}}""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(
+                            HttpHeaders.ContentType to listOf("application/json"),
+                            HttpHeaders.SetCookie to listOf("ud=${"v".repeat(210)}; Path=/; Secure"),
+                        ),
+                    )
+                }
+                path.endsWith("/api/4/page/fetch") -> {
+                    pageFetchCalls += 1
+                    val content = if (pageFetchCalls == 1) {
+                        """
+                            {
+                              "RESPONSE": {
+                                "pageMeta": {
+                                  "redirectionObject": {
+                                    "statusCode": 302,
+                                    "url": "https://www.flipkart.com/hyperlocal-preview-page?marketplace=HYPERLOCAL",
+                                    "redirectionAction": {
+                                      "params": {
+                                        "screenName": "HYPERLOCAL_PREVIEW_PAGE",
+                                        "marketplace": "HYPERLOCAL"
+                                      }
+                                    }
+                                  }
+                                },
+                                "slots": []
+                              }
+                            }
+                        """.trimIndent()
+                    } else {
+                        """
+                            {
+                              "RESPONSE": {
+                                "hasMorePages": false,
+                                "slots": [
+                                  {
+                                    "widget": {
+                                      "data": {
+                                        "products": [
+                                          {
+                                            "productInfo": {
+                                              "value": {
+                                                "productId": "PROD_RETRY_1",
+                                                "listingId": "LST_RETRY_1",
+                                                "titles": {
+                                                  "title": "Amul Taaza Milk",
+                                                  "superTitle": "Amul",
+                                                  "subtitle": "500 ml"
+                                                },
+                                                "pricing": {
+                                                  "finalPrice": { "value": 29.0 },
+                                                  "mrp": { "value": 30.0 }
+                                                },
+                                                "availability": { "displayState": "IN_STOCK" }
+                                              }
+                                            }
+                                          }
+                                        ]
+                                      }
+                                    }
+                                  }
+                                ]
+                              }
+                            }
+                        """.trimIndent()
+                    }
+                    respond(
+                        content = content,
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType to listOf("application/json")),
+                    )
+                }
+                else -> respond("{}", HttpStatusCode.NotFound)
+            }
+        }
+
+        val connector = FlipkartMinutesConnector(
+            httpClient = ProviderHttpClient(flipkartConfig(), client, cookieBridge),
+            sessionGate = ProviderSessionGate(warmer = RecordingWarmer()),
+            cookieBridge = cookieBridge,
+        )
+
+        val context = StoreContext(PlatformId.FLIPKART_MINUTES, samplePin.addressId, isServiceable = true)
+        val offers = connector.search("Amul Taaza", context, samplePin)
+
+        assertEquals(2, locationUpdateCalls)
+        assertEquals(2, pageFetchCalls)
+        assertEquals(1, offers.size)
+        assertEquals("PROD_RETRY_1", offers.first().catalogId)
+        assertEquals(2900L, offers.first().pricePaise)
+        assertEquals("v".repeat(210), cookieBridge.cookies["ud"])
+    }
 }

@@ -254,7 +254,7 @@ class BigBasketConnector(
 
     private fun activeWarmMode(): WarmMode =
         httpClient.currentConfig.capabilities.warmMode.takeIf { it != WarmMode.NONE }
-            ?: WarmMode.NATIVE_HTTP_SEED
+            ?: WarmMode.HIDDEN_WEBVIEW
 
     override suspend fun signOut() {
         val expiredCookies = listOf(
@@ -647,6 +647,7 @@ class BigBasketConnector(
 
     private fun defaultHeaders(): Map<String, String> = mapOf(
         "Content-Type" to "application/json",
+        "User-Agent" to MOBILE_BROWSER_UA,
         "x-caller" to "bigbasket-pwa",
         "x-channel" to "BB-PWA",
         "x-entry-context" to ENTRY_CONTEXT,
@@ -673,5 +674,7 @@ class BigBasketConnector(
         const val ENTRY_CONTEXT_ID = "10"
         private const val BASKET_URL = "$ORIGIN/basket/"
         private const val DEFAULT_MUTATION_DELAY_MS = 350L
+        private const val MOBILE_BROWSER_UA =
+            "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
     }
 }
