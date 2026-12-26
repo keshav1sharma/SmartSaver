@@ -614,4 +614,62 @@ class AmazonNowConnectorTest {
         assertEquals("https://m.media-amazon.com/images/I/sample-gold.jpg", second.imageUrl)
         assertEquals(ProviderCartHandle.AmazonNow("B0LIVE002", "OFFER_LIVE_2", "15n9da"), second.cartHandle)
     }
+
+    @Test
+    fun jsonNullFieldsFallBackCleanlyWithoutLiteralNullStrings() = runTest {
+        val cookieBridge = InMemoryCookieBridge(mutableMapOf("at-acbin" to "Atza|token"))
+        val client = mockHttpClient {
+            respond(
+                content = """
+                    {
+                      "data": {
+                        "searchResponse": {
+                          "products": [
+                            {
+                              "asin": "B0NULL001",
+                              "offerId": "OFFER_NULL",
+                              "title": null,
+                              "shortTitle": null,
+                              "productTitle": "Amul Slim n Trim",
+                              "brand": null,
+                              "storeId": null,
+                              "packSize": "1 L",
+                              "buyingPrice": { "amount": 72.0 },
+                              "listPrice": { "amount": 75.0 },
+                              "availability": { "type": "IN_STOCK" },
+                              "heroImage": { "highResImageUrl": null },
+                              "productImages": [
+                                { "highResImageUrl": "https://m.media-amazon.com/images/I/fallback.jpg" }
+                              ]
+                            }
+                          ],
+                          "metadata": {
+                            "stores": [
+                              { "storeId": "15n9da" }
+                            ]
+                          }
+                        }
+                      }
+                    }
+                """.trimIndent(),
+                status = HttpStatusCode.OK,
+                headers = headersOf(HttpHeaders.ContentType to listOf("application/json")),
+            )
+        }
+
+        val connector = AmazonNowConnector(
+            httpClient = ProviderHttpClient(amazonConfig(), client, cookieBridge),
+            sessionGate = ProviderSessionGate(warmer = RecordingWarmer()),
+            cookieBridge = cookieBridge,
+        )
+
+        val ctx = StoreContext(PlatformId.AMAZON_NOW, samplePin.addressId, darkStoreId = null)
+        val offers = connector.search("Amul Slim", ctx, samplePin)
+        assertEquals(1, offers.size)
+        val offer = offers.single()
+        assertEquals("Amul Slim n Trim", offer.title)
+        assertNull(offer.brand)
+        assertEquals("https://m.media-amazon.com/images/I/fallback.jpg", offer.imageUrl)
+        assertEquals(ProviderCartHandle.AmazonNow("B0NULL001", "OFFER_NULL", "15n9da"), offer.cartHandle)
+    }
 }
