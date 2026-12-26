@@ -87,6 +87,8 @@ struct AccountsView: View {
             Text(value)
                 .font(.caption.weight(.semibold))
                 .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -112,6 +114,8 @@ struct AccountsView: View {
                 } label: {
                     Text(account.isConnected ? "Disconnect" : "Connect")
                         .font(.caption.weight(.semibold))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                         .foregroundStyle(account.isConnected ? AppTheme.danger : AppTheme.emerald)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 6)

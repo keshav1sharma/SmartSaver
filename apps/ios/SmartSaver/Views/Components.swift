@@ -7,10 +7,12 @@ struct StoreBadge: View {
     var body: some View {
         Text(compact ? store.shortCode : store.displayName)
             .font(.system(size: compact ? 11 : 12, weight: .bold))
+            .lineLimit(1)
             .foregroundStyle(AppTheme.storeForeground(store))
             .padding(.horizontal, compact ? 7 : 9)
             .padding(.vertical, 4)
             .background(AppTheme.storeColor(store), in: Capsule())
+            .fixedSize(horizontal: true, vertical: false)
     }
 }
 
@@ -28,11 +30,13 @@ struct PillTag: View {
             }
             Text(text)
                 .font(.caption2.weight(.semibold))
+                .lineLimit(1)
         }
         .foregroundStyle(foreground)
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
         .background(background, in: Capsule())
+        .fixedSize(horizontal: true, vertical: false)
     }
 }
 

@@ -23,15 +23,16 @@ struct ProductClusterCard: View {
                         Text(cluster.packSummary)
                             .font(.caption.weight(.medium))
                             .foregroundStyle(.secondary)
+                    }
+                    .lineLimit(1)
 
-                        if cluster.hasPackVariance {
-                            PillTag(
-                                text: "pack_variance ±10%",
-                                icon: "arrow.left.arrow.right",
-                                foreground: AppTheme.amber,
-                                background: AppTheme.amberSoft
-                            )
-                        }
+                    if cluster.hasPackVariance {
+                        PillTag(
+                            text: "pack_variance ±10%",
+                            icon: "arrow.left.arrow.right",
+                            foreground: AppTheme.amber,
+                            background: AppTheme.amberSoft
+                        )
                     }
                 }
 
@@ -58,6 +59,8 @@ struct ProductClusterCard: View {
                     VStack(alignment: .leading, spacing: 1) {
                         Text("Best: \(Currency.formatPaiseCompact(best.pricePaise))")
                             .font(.subheadline.weight(.bold))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
                             .foregroundStyle(AppTheme.emerald)
                         Text(Currency.unitPriceLabel(pricePaise: best.pricePaise, unitValue: best.unitValue, unitKind: best.unitKind))
                             .font(.caption2)
@@ -83,35 +86,46 @@ struct ProductClusterCard: View {
                 HStack(spacing: 4) {
                     Text(offer.store.displayName)
                         .font(.subheadline.weight(isCheapest ? .semibold : .regular))
+                        .lineLimit(1)
                     if offer.matchType == .packVariance {
                         Text("(\(offer.rawPackText))")
                             .font(.caption2.weight(.medium))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
                             .foregroundStyle(AppTheme.amber)
                     }
                 }
                 Text("\(offer.etaMinutes) min · \(Currency.unitPriceLabel(pricePaise: offer.pricePaise, unitValue: offer.unitValue, unitKind: offer.unitKind))")
                     .font(.caption2)
+                    .lineLimit(1)
                     .foregroundStyle(.secondary)
             }
 
-            Spacer()
+            Spacer(minLength: 8)
 
             if offer.inStock {
                 VStack(alignment: .trailing, spacing: 1) {
                     Text(Currency.formatPaiseCompact(offer.pricePaise))
                         .font(.subheadline.weight(.bold))
                         .monospacedDigit()
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                         .foregroundStyle(isCheapest ? AppTheme.emerald : .primary)
                     if offer.mrpPaise > offer.pricePaise {
                         Text(Currency.formatPaiseCompact(offer.mrpPaise))
                             .font(.caption2)
                             .strikethrough()
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
                             .foregroundStyle(.secondary)
                     }
                 }
+                .fixedSize(horizontal: true, vertical: false)
             } else {
                 Text("Out of stock")
                     .font(.caption.weight(.semibold))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
                     .foregroundStyle(AppTheme.danger)
             }
         }

@@ -16,6 +16,8 @@ struct StoreRankCard: View {
                     HStack(spacing: 6) {
                         Text("\(quote.etaMinutes) min")
                             .font(.caption.weight(.semibold))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
                             .foregroundStyle(.secondary)
 
                         PillTag(
@@ -37,12 +39,14 @@ struct StoreRankCard: View {
                     }
                 }
 
-                Spacer()
+                Spacer(minLength: 8)
 
                 VStack(alignment: .trailing, spacing: 2) {
                     Text(Currency.formatPaise(quote.breakdown.netPayablePaise))
                         .font(.title3.weight(.bold))
                         .monospacedDigit()
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                         .foregroundStyle(isWinner ? AppTheme.emerald : .primary)
                     Button(action: onToggleExpand) {
                         HStack(spacing: 2) {
@@ -50,10 +54,13 @@ struct StoreRankCard: View {
                             Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
                         }
                         .font(.caption2.weight(.semibold))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                         .foregroundStyle(.secondary)
                     }
                     .buttonStyle(.plain)
                 }
+                .fixedSize(horizontal: true, vertical: false)
             }
 
             if quote.breakdown.freeDeliveryGapPaise > 0 && quote.breakdown.itemsSubtotalPaise > 0 {
@@ -115,11 +122,15 @@ struct StoreRankCard: View {
             if freeWhenZero && paise == 0 {
                 Text("FREE")
                     .font(.caption.weight(.bold))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
                     .foregroundStyle(AppTheme.emerald)
             } else {
                 Text(Currency.formatPaise(paise))
                     .font(.caption.weight(.medium))
                     .monospacedDigit()
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
                     .foregroundStyle(isCredit ? AppTheme.emerald : .primary)
             }
         }
