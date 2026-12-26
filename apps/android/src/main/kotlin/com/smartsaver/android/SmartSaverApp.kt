@@ -9,6 +9,16 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
+internal object SentryBootstrap {
+    fun shouldInitialize(dsn: String?): Boolean = !dsn.isNullOrBlank()
+
+    fun initIfConfigured(dsn: String?, initialize: (String) -> Unit): Boolean {
+        if (!shouldInitialize(dsn)) return false
+        initialize(dsn!!.trim())
+        return true
+    }
+}
+
 class SmartSaverApp : Application() {
     lateinit var container: AppContainer
         private set
@@ -17,9 +27,9 @@ class SmartSaverApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        if (BuildConfig.SENTRY_DSN.isNotBlank()) {
+        SentryBootstrap.initIfConfigured(BuildConfig.SENTRY_DSN) { configuredDsn ->
             SentryAndroid.init(this) { options ->
-                options.dsn = BuildConfig.SENTRY_DSN
+                options.dsn = configuredDsn
                 options.isEnableAutoSessionTracking = true
             }
         }
