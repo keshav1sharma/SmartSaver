@@ -23,6 +23,7 @@ data class SearchUiState(
     val completedStores: Set<PlatformId> = emptySet(),
     val storeErrors: Map<PlatformId, String> = emptyMap(),
     val cards: List<UnifiedProductCard> = emptyList(),
+    val cardIds: List<String> = emptyList(),
     val matchFreshness: MatchFreshness = MatchFreshness.UNMERGED_LOCAL,
     val quickChips: List<String> = DemoCatalogData.quickSearchChips,
     val hasSearched: Boolean = false,
@@ -86,6 +87,7 @@ class SearchViewModel(
                         ),
                     )
                 }
+                val cardIds = buildUniqueCardIds(sortedCards)
                 _uiState.update {
                     it.copy(
                         isLoading = !searchState.isComplete,
@@ -93,10 +95,28 @@ class SearchViewModel(
                         completedStores = searchState.completedStores,
                         storeErrors = searchState.storeErrors,
                         cards = sortedCards,
+                        cardIds = cardIds,
                         matchFreshness = searchState.matchFreshness,
                     )
                 }
             }
         }
+    }
+}
+
+private fun buildUniqueCardIds(cards: List<UnifiedProductCard>): List<String> {
+    val seenCounts = mutableMapOf<String, Int>()
+    return cards.map { card ->
+        val offerIds = card.offers
+            .map { "${it.offer.platformId.wireName}:${it.offer.catalogId}" }
+            .sorted()
+            .joinToString(",")
+        val baseKey = card.canonicalSkuId?.takeIf { it.isNotBlank() }
+            ?: listOf(card.displayTitle, card.packSummary, offerIds)
+                .filter { it.isNotBlank() }
+                .joinToString("|")
+        val count = seenCounts.getOrDefault(baseKey, 0)
+        seenCounts[baseKey] = count + 1
+        if (count == 0) baseKey else "$baseKey#$count"
     }
 }

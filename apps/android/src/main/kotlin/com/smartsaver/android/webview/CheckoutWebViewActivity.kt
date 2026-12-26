@@ -8,6 +8,8 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Bundle
 import android.webkit.CookieManager
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -23,6 +25,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ButtonDefaults
@@ -37,6 +40,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -56,6 +60,8 @@ import org.json.JSONObject
 class CheckoutWebViewActivity : ComponentActivity() {
     private var webView: WebView? = null
     private var isLoading by mutableStateOf(true)
+    private var loadProgress by mutableIntStateOf(0)
+    private var mainFrameError by mutableStateOf<String?>(null)
     private var statusMessage by mutableStateOf<String?>(null)
     private var preloadInjected = false
     private var indexedDbCleared = false
@@ -109,7 +115,15 @@ class CheckoutWebViewActivity : ComponentActivity() {
                     canOpenNativeApp = config.capabilities.appHandoffSupport != AppHandoffSupport.UNSUPPORTED,
                     handoffNote = handoffNote,
                     statusMessage = statusMessage,
+                    mainFrameError = mainFrameError,
                     isLoading = isLoading,
+                    loadProgress = loadProgress,
+                    onRetry = {
+                        mainFrameError = null
+                        isLoading = true
+                        loadProgress = 10
+                        webView?.reload()
+                    },
                     onOpenNativeApp = {
                         launchNativeHandoff(
                             context = this,
@@ -157,6 +171,15 @@ class CheckoutWebViewActivity : ComponentActivity() {
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
 
+        webChromeClient = object : WebChromeClient() {
+            override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                loadProgress = newProgress.coerceIn(0, 100)
+                if (newProgress >= 100) {
+                    isLoading = false
+                }
+            }
+        }
+
         webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(
                 view: WebView,
@@ -165,6 +188,8 @@ class CheckoutWebViewActivity : ComponentActivity() {
 
             override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
                 isLoading = true
+                loadProgress = 10
+                mainFrameError = null
                 if (clearIndexedDb && !indexedDbCleared && url != null &&
                     CompiledAllowlists.isOriginAllowed(platformId, url)
                 ) {
@@ -175,6 +200,7 @@ class CheckoutWebViewActivity : ComponentActivity() {
 
             override fun onPageFinished(view: WebView, url: String?) {
                 isLoading = false
+                loadProgress = 100
                 if (preloadMap.isNotEmpty() && !preloadInjected && url != null &&
                     CompiledAllowlists.isOriginAllowed(platformId, url)
                 ) {
@@ -185,6 +211,18 @@ class CheckoutWebViewActivity : ComponentActivity() {
                             view.loadUrl(targetCheckoutUrl)
                         }
                     }
+                }
+            }
+
+            override fun onReceivedError(
+                view: WebView,
+                request: WebResourceRequest,
+                error: WebResourceError,
+            ) {
+                if (request.isForMainFrame) {
+                    isLoading = false
+                    mainFrameError = error.description?.toString()?.takeIf { it.isNotBlank() }
+                        ?: "Unable to load store page."
                 }
             }
         }
@@ -370,7 +408,10 @@ private fun CheckoutWebViewScreen(
     canOpenNativeApp: Boolean,
     handoffNote: String?,
     statusMessage: String?,
+    mainFrameError: String?,
     isLoading: Boolean,
+    loadProgress: Int,
+    onRetry: () -> Unit,
     onOpenNativeApp: () -> Unit,
     onDone: () -> Unit,
     webViewFactory: (Context) -> WebView,
@@ -423,9 +464,47 @@ private fun CheckoutWebViewScreen(
         ) {
             if (isLoading) {
                 LinearProgressIndicator(
-                    modifier = Modifier.fillMaxWidth(),
+                    progress = { (loadProgress / 100f).coerceIn(0.05f, 1f) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(3.dp),
                     color = SmartSaverColors.EmeraldPrimary,
+                    trackColor = SmartSaverColors.EmeraldContainer,
                 )
+            }
+
+            if (!mainFrameError.isNullOrBlank()) {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    color = SmartSaverColors.DangerBg,
+                    shape = RoundedCornerShape(8.dp),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = mainFrameError,
+                            modifier = Modifier.weight(1f),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = SmartSaverColors.DangerRed,
+                        )
+                        TextButton(
+                            onClick = onRetry,
+                            contentPadding = PaddingValues(horizontal = 8.dp),
+                            colors = ButtonDefaults.textButtonColors(
+                                contentColor = SmartSaverColors.DangerRed,
+                            ),
+                        ) {
+                            Text("Retry", fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
             }
 
             if (!handoffNote.isNullOrBlank()) {

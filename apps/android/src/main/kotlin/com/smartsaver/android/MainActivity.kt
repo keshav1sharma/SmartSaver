@@ -18,6 +18,7 @@ import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -44,6 +45,7 @@ import com.smartsaver.android.features.basket.BasketViewModel
 import com.smartsaver.android.features.search.SearchScreen
 import com.smartsaver.android.features.search.SearchViewModel
 import com.smartsaver.android.share.ShareTitleParser
+import com.smartsaver.android.ui.theme.SmartSaverColors
 import com.smartsaver.android.ui.theme.SmartSaverTheme
 import com.smartsaver.android.webview.CheckoutWebViewActivity
 import com.smartsaver.core.domain.SplitCartOptimizer
@@ -210,11 +212,21 @@ private fun SmartSaverRoot(
 
     Scaffold(
         bottomBar = {
-            NavigationBar {
+            NavigationBar(
+                containerColor = SmartSaverColors.SurfaceWhite,
+                contentColor = SmartSaverColors.SlateInk,
+            ) {
                 AppTab.entries.forEach { tab ->
                     NavigationBarItem(
                         selected = activeTab == tab,
                         onClick = { activeTab = tab },
+                        colors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = SmartSaverColors.EmeraldDark,
+                            selectedTextColor = SmartSaverColors.EmeraldDark,
+                            indicatorColor = SmartSaverColors.EmeraldContainer,
+                            unselectedIconColor = SmartSaverColors.SlateMuted,
+                            unselectedTextColor = SmartSaverColors.SlateMuted,
+                        ),
                         icon = {
                             if (tab == AppTab.BASKET && basketState.totalItemCount > 0) {
                                 BadgedBox(
