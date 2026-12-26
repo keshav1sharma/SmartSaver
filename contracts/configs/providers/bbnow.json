@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "platform_id": "bbnow",
-  "publish_seq": 1,
+  "publish_seq": 2,
   "min_client_version": "1.0.0",
   "enabled": true,
   "allowed_origins": [
@@ -9,7 +9,7 @@
   ],
   "capabilities": {
     "guest_search": true,
-    "warm_mode": "native_http_seed",
+    "warm_mode": "hidden_webview",
     "address_sync_mode": "api",
     "cart_transfer_mode": "server_rest",
     "app_handoff_support": "home_with_tip",

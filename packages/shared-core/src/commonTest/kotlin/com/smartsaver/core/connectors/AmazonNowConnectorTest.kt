@@ -524,4 +524,152 @@ class AmazonNowConnectorTest {
         assertTrue(connector.revertShadowCart(ledger, ctx, samplePin))
         assertEquals(2, atcPayloads.size)
     }
+
+    @Test
+    fun parsesLiveSearchByKeywordSchemaWithNestedPricesImagesAndMetadataStoreId() = runTest {
+        val cookieBridge = InMemoryCookieBridge(mutableMapOf("at-acbin" to "Atza|token"))
+        val client = mockHttpClient { request ->
+            if (request.url.encodedPath.endsWith("/tez/browse/searchByKeyword")) {
+                respond(
+                    content = """
+                        {
+                          "success": true,
+                          "statusCode": "200",
+                          "message": "OK",
+                          "data": {
+                            "searchResponse": {
+                              "products": [
+                                {
+                                  "asin": "B0LIVE001",
+                                  "offerId": "OFFER_LIVE_1",
+                                  "shortTitle": "Amul Taaza Toned Milk",
+                                  "packSize": "500 ml",
+                                  "price": null,
+                                  "buyingPrice": { "code": "INR", "amount": 31.0 },
+                                  "listPrice": { "code": "INR", "amount": 40.0 },
+                                  "availability": { "type": "IN_STOCK" },
+                                  "heroImage": {
+                                    "highResImageUrl": "https://m.media-amazon.com/images/I/sample-hero.jpg",
+                                    "lowResImageUrl": "https://m.media-amazon.com/images/I/sample-low.jpg"
+                                  },
+                                  "productImages": [
+                                    { "highResImageUrl": "https://m.media-amazon.com/images/I/sample-alt.jpg" }
+                                  ]
+                                },
+                                {
+                                  "asin": "B0LIVE002",
+                                  "offerId": "OFFER_LIVE_2",
+                                  "title": "Amul Gold Milk",
+                                  "packSize": "1 L",
+                                  "buyingPrice": { "code": "INR", "amount": 61.0 },
+                                  "listPrice": { "code": "INR", "amount": 80.0 },
+                                  "availability": { "type": "OUT_OF_STOCK" },
+                                  "productImages": [
+                                    { "highResImageUrl": "https://m.media-amazon.com/images/I/sample-gold.jpg" }
+                                  ]
+                                }
+                              ],
+                              "metadata": {
+                                "stores": [
+                                  { "storeId": "15n9da", "brandId": "qqfsWw9RkO" }
+                                ]
+                              }
+                            }
+                          }
+                        }
+                    """.trimIndent(),
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType to listOf("application/json")),
+                )
+            } else {
+                respond("{}", HttpStatusCode.NotFound)
+            }
+        }
+
+        val connector = AmazonNowConnector(
+            httpClient = ProviderHttpClient(amazonConfig(), client, cookieBridge),
+            sessionGate = ProviderSessionGate(warmer = RecordingWarmer()),
+            cookieBridge = cookieBridge,
+        )
+
+        val ctx = StoreContext(PlatformId.AMAZON_NOW, samplePin.addressId, darkStoreId = null)
+        val offers = connector.search("Amul Taaza 500ml", ctx, samplePin)
+        assertEquals(2, offers.size)
+
+        val first = offers[0]
+        assertEquals("B0LIVE001", first.catalogId)
+        assertEquals("Amul Taaza Toned Milk", first.title)
+        assertEquals("500 ml", first.packText)
+        assertEquals(3100L, first.pricePaise)
+        assertEquals(4000L, first.mrpPaise)
+        assertTrue(first.inStock)
+        assertEquals("https://m.media-amazon.com/images/I/sample-hero.jpg", first.imageUrl)
+        assertEquals(ProviderCartHandle.AmazonNow("B0LIVE001", "OFFER_LIVE_1", "15n9da"), first.cartHandle)
+
+        val second = offers[1]
+        assertEquals("B0LIVE002", second.catalogId)
+        assertEquals(6100L, second.pricePaise)
+        assertEquals(8000L, second.mrpPaise)
+        assertFalse(second.inStock)
+        assertEquals("https://m.media-amazon.com/images/I/sample-gold.jpg", second.imageUrl)
+        assertEquals(ProviderCartHandle.AmazonNow("B0LIVE002", "OFFER_LIVE_2", "15n9da"), second.cartHandle)
+    }
+
+    @Test
+    fun jsonNullFieldsFallBackCleanlyWithoutLiteralNullStrings() = runTest {
+        val cookieBridge = InMemoryCookieBridge(mutableMapOf("at-acbin" to "Atza|token"))
+        val client = mockHttpClient {
+            respond(
+                content = """
+                    {
+                      "data": {
+                        "searchResponse": {
+                          "products": [
+                            {
+                              "asin": "B0NULL001",
+                              "offerId": "OFFER_NULL",
+                              "title": null,
+                              "shortTitle": null,
+                              "productTitle": "Amul Slim n Trim",
+                              "brand": null,
+                              "storeId": null,
+                              "packSize": "1 L",
+                              "buyingPrice": { "amount": 72.0 },
+                              "listPrice": { "amount": 75.0 },
+                              "availability": { "type": "IN_STOCK" },
+                              "heroImage": { "highResImageUrl": null },
+                              "productImages": [
+                                { "highResImageUrl": "https://m.media-amazon.com/images/I/fallback.jpg" }
+                              ]
+                            }
+                          ],
+                          "metadata": {
+                            "stores": [
+                              { "storeId": "15n9da" }
+                            ]
+                          }
+                        }
+                      }
+                    }
+                """.trimIndent(),
+                status = HttpStatusCode.OK,
+                headers = headersOf(HttpHeaders.ContentType to listOf("application/json")),
+            )
+        }
+
+        val connector = AmazonNowConnector(
+            httpClient = ProviderHttpClient(amazonConfig(), client, cookieBridge),
+            sessionGate = ProviderSessionGate(warmer = RecordingWarmer()),
+            cookieBridge = cookieBridge,
+        )
+
+        val ctx = StoreContext(PlatformId.AMAZON_NOW, samplePin.addressId, darkStoreId = null)
+        val offers = connector.search("Amul Slim", ctx, samplePin)
+        assertEquals(1, offers.size)
+        val offer = offers.single()
+        assertEquals("Amul Slim n Trim", offer.title)
+        assertNull(offer.brand)
+        assertEquals("https://m.media-amazon.com/images/I/fallback.jpg", offer.imageUrl)
+        assertEquals(ProviderCartHandle.AmazonNow("B0NULL001", "OFFER_NULL", "15n9da"), offer.cartHandle)
+    }
 }

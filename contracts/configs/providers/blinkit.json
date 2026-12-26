@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "platform_id": "blinkit",
-  "publish_seq": 1,
+  "publish_seq": 2,
   "min_client_version": "1.0.0",
   "enabled": true,
   "allowed_origins": [
@@ -9,7 +9,7 @@
   ],
   "capabilities": {
     "guest_search": true,
-    "warm_mode": "none",
+    "warm_mode": "hidden_webview",
     "address_sync_mode": "header",
     "cart_transfer_mode": "share_cart_deeplink",
     "app_handoff_support": "direct_cart",
@@ -39,10 +39,10 @@
     "challenge_cooldown_ms": 600000
   },
   "auth_signals": {
-    "expired_http_statuses": [401, 403],
+    "expired_http_statuses": [401],
     "expired_body_substrings": [],
     "detect_html_on_json": true,
-    "challenged_http_statuses": [202, 429],
+    "challenged_http_statuses": [202, 403, 429],
     "upgrade_required_statuses": [426]
   },
   "failover": {

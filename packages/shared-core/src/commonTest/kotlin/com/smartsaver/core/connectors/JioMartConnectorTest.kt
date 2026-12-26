@@ -428,4 +428,78 @@ class JioMartConnectorTest {
         assertFalse(errResult.synced)
         assertNull(errResult.quote)
     }
+
+    @Test
+    fun searchResolvesMissingDarkStoreIdAndSkipsVertexWhenUnavailable() = runTest {
+        val cookieBridge = InMemoryCookieBridge()
+        var deliveryPromiseCalls = 0
+        var vertexCalls = 0
+
+        val unresolvableClient = mockHttpClient { request ->
+            val path = request.url.encodedPath
+            when {
+                path.endsWith("/logistics/v1.0/delivery-promise") -> {
+                    deliveryPromiseCalls += 1
+                    respond(
+                        content = """{"error":"Invalid authorization token"}""",
+                        status = HttpStatusCode.Unauthorized,
+                        headers = headersOf(HttpHeaders.ContentType to listOf("application/json")),
+                    )
+                }
+                path.endsWith("/ext/vertex/application/api/v1.0/products") -> {
+                    vertexCalls += 1
+                    respond("{}", HttpStatusCode.BadRequest)
+                }
+                else -> respond("{}", HttpStatusCode.NotFound)
+            }
+        }
+        val unresolvableConnector = JioMartConnector(
+            httpClient = ProviderHttpClient(jiomartConfig(), unresolvableClient, cookieBridge),
+            sessionGate = ProviderSessionGate(warmer = NoOpWarmer()),
+            cookieBridge = cookieBridge,
+        )
+        val blankCtx = StoreContext(PlatformId.JIOMART, samplePin.addressId, darkStoreId = null)
+        val emptyOffers = unresolvableConnector.search("Amul Taaza", blankCtx, samplePin)
+        assertTrue(emptyOffers.isEmpty())
+        assertEquals(1, deliveryPromiseCalls)
+        assertEquals(0, vertexCalls)
+
+        var seenFilter = ""
+        val resolvableClient = mockHttpClient { request ->
+            val path = request.url.encodedPath
+            when {
+                path.endsWith("/logistics/v1.0/delivery-promise") -> respond(
+                    content = """
+                        {
+                          "journey_wise_promise": [
+                            {
+                              "journey": "quickcommerce",
+                              "delivery_promise": { "code": "JIO_RESOLVED_9", "open": true, "is_accepting_order": true }
+                            }
+                          ]
+                        }
+                    """.trimIndent(),
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType to listOf("application/json")),
+                )
+                path.endsWith("/ext/vertex/application/api/v1.0/products") -> {
+                    seenFilter = request.url.parameters["f"].orEmpty()
+                    respond(
+                        content = """{"items":[{"uid":"4901","name":"Amul Taaza","effective":28.0,"marked":30.0,"sellable":true}]}""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType to listOf("application/json")),
+                    )
+                }
+                else -> respond("{}", HttpStatusCode.NotFound)
+            }
+        }
+        val resolvableConnector = JioMartConnector(
+            httpClient = ProviderHttpClient(jiomartConfig(), resolvableClient, cookieBridge),
+            sessionGate = ProviderSessionGate(warmer = NoOpWarmer()),
+            cookieBridge = cookieBridge,
+        )
+        val offers = resolvableConnector.search("Amul Taaza", blankCtx, samplePin)
+        assertEquals(1, offers.size)
+        assertEquals("journey:quickcommerce:::store_ids:JIO_RESOLVED_9", seenFilter)
+    }
 }

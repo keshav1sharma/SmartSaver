@@ -85,7 +85,7 @@ class BigBasketConnectorTest {
         allowedOrigins = listOf("https://www.bigbasket.com"),
         capabilities = ProviderCapabilities(
             guestSearch = true,
-            warmMode = WarmMode.NATIVE_HTTP_SEED,
+            warmMode = WarmMode.HIDDEN_WEBVIEW,
             addressSyncMode = AddressSyncMode.COOKIE,
             cartTransferMode = CartTransferMode.SERVER_REST,
             appHandoffSupport = AppHandoffSupport.CLEAR_FIRST_TIP,
@@ -127,6 +127,7 @@ class BigBasketConnectorTest {
     private fun assertBbNowIsolationHeaders(request: HttpRequestData) {
         assertEquals("bbnow", request.headers["x-entry-context"])
         assertEquals("10", request.headers["x-entry-context-id"])
+        assertTrue(!request.headers["User-Agent"].isNullOrBlank())
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)

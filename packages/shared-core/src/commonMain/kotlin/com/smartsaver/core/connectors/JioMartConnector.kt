@@ -20,6 +20,7 @@ import com.smartsaver.core.model.WarmMode
 import com.smartsaver.core.session.ProviderSessionGate
 import io.ktor.http.HttpMethod
 import io.ktor.http.encodeURLParameter
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -31,6 +32,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
@@ -80,10 +82,22 @@ class JioMartConnector(
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return emptyList()
 
+        val resolvedStoreId = if (context.darkStoreId.isNullOrBlank()) {
+            try {
+                checkServiceabilityAndEta(pin).darkStoreId
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                null
+            }
+        } else {
+            context.darkStoreId
+        }
+        if (resolvedStoreId.isNullOrBlank()) return emptyList()
+
         return sessionGate.execute(platformId, activeWarmMode(), ORIGIN) {
             val pageSize = knobInt("searchPageSize", DEFAULT_SEARCH_PAGE_SIZE).coerceIn(1, 100)
-            val storeFilter = context.darkStoreId?.takeIf { it.isNotBlank() }?.let { ":::store_ids:$it" }.orEmpty()
-            val filterParam = "journey:quickcommerce$storeFilter".encodeURLParameter()
+            val filterParam = "journey:quickcommerce:::store_ids:$resolvedStoreId".encodeURLParameter()
             val url = "$ORIGIN/ext/vertex/application/api/v1.0/products" +
                 "?f=$filterParam&page_id=*&page_size=$pageSize&q=${trimmed.encodeURLParameter()}"
 
@@ -686,7 +700,7 @@ class JioMartConnector(
 
     private fun JsonElement.asObjectOrNull(): JsonObject? = this as? JsonObject
     private fun JsonElement.asArrayOrNull(): JsonArray? = this as? JsonArray
-    private fun JsonElement.asStringOrNull(): String? = (this as? JsonPrimitive)?.content
+    private fun JsonElement.asStringOrNull(): String? = (this as? JsonPrimitive)?.contentOrNull
     private fun JsonElement.asIntOrNull(): Int? = (this as? JsonPrimitive)?.intOrNull
     private fun JsonElement.asLongOrNull(): Long? = (this as? JsonPrimitive)?.longOrNull
     private fun JsonElement.asDoubleOrNull(): Double? = (this as? JsonPrimitive)?.doubleOrNull
