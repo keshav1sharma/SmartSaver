@@ -16,7 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -47,6 +47,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.smartsaver.android.data.PricingFormatter
 import com.smartsaver.android.data.StoreCatalog
@@ -138,7 +139,13 @@ fun SearchScreen(
                 value = state.query,
                 onValueChange = viewModel::onQueryChanged,
                 modifier = Modifier.fillMaxWidth(),
-                placeholder = { Text("Search milk, atta, oil, eggs...") },
+                placeholder = {
+                    Text(
+                        text = "Search milk, atta, oil...",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
                 leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                 trailingIcon = {
                     if (state.query.isNotEmpty()) {
@@ -256,7 +263,13 @@ fun SearchScreen(
                 )
             }
         } else {
-            items(state.cards, key = { it.canonicalSkuId ?: it.displayTitle }) { card ->
+            itemsIndexed(
+                items = state.cards,
+                key = { index, card ->
+                    val cardId = state.cardIds.getOrNull(index) ?: card.canonicalSkuId ?: card.displayTitle
+                    "$cardId:$index"
+                },
+            ) { _, card ->
                 val itemKey = basketViewModel.itemKey(card)
                 val qty = basketState.items.firstOrNull { it.catalogId == itemKey }?.quantity ?: 0
                 UnifiedProductCardItem(

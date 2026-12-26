@@ -89,4 +89,56 @@ class SearchViewModelTest {
         assertFalse(vm.uiState.value.demoMode)
         assertFalse(lastDemoFlag)
     }
+
+    @Test
+    fun amulTaazaAndFortuneOilProduceUniqueCardIdsAcrossStreamingAndFinalStates() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val scope = TestScope(dispatcher)
+        val pin = IndianLocalities.defaultPin
+        val contexts = StoreCatalog.activeM1Platforms.associateWith {
+            StoreContext(platformId = it, addressId = pin.addressId, isServiceable = true, etaMinutes = 10)
+        }
+        val connectors = mapOf(
+            PlatformId.BLINKIT to DemoCatalogConnector(PlatformId.BLINKIT, simulatedDelayMs = 10L),
+            PlatformId.ZEPTO to DemoCatalogConnector(PlatformId.ZEPTO, simulatedDelayMs = 20L),
+            PlatformId.INSTAMART to DemoCatalogConnector(PlatformId.INSTAMART, simulatedDelayMs = 30L),
+            PlatformId.BBNOW to DemoCatalogConnector(PlatformId.BBNOW, simulatedDelayMs = 40L),
+        )
+        val vm = SearchViewModel(
+            searchUseCaseFactory = {
+                SearchUseCase(connectors = connectors, matchClient = DemoMatchServiceClient())
+            },
+            pinProvider = { pin },
+            storeContextsProvider = { contexts },
+            sessionGenerationsProvider = { emptyMap() },
+            scope = scope,
+            initialDemoMode = true,
+        )
+
+        listOf("Amul Taaza 500ml", "Fortune Oil 1L").forEach { query ->
+            vm.selectQuickChip(query)
+            // Advance past Blinkit + Zepto so unmerged duplicate-title cards are emitted
+            testScheduler.advanceTimeBy(25L)
+            testScheduler.runCurrent()
+            val midState = vm.uiState.value
+            assertTrue(midState.cards.isNotEmpty(), "Expected streaming results for $query")
+            assertEquals(midState.cards.size, midState.cardIds.size)
+            assertEquals(
+                midState.cardIds.size,
+                midState.cardIds.toSet().size,
+                "Expected strictly unique cardIds while streaming $query",
+            )
+
+            advanceUntilIdle()
+            val finalState = vm.uiState.value
+            assertFalse(finalState.isLoading)
+            assertTrue(finalState.cards.isNotEmpty(), "Expected final results for $query")
+            assertEquals(finalState.cards.size, finalState.cardIds.size)
+            assertEquals(
+                finalState.cardIds.size,
+                finalState.cardIds.toSet().size,
+                "Expected strictly unique cardIds for final $query",
+            )
+        }
+    }
 }
