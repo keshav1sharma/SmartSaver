@@ -42,14 +42,18 @@ struct SplitCartCard: View {
                 HStack {
                     Text(leg.store.displayName)
                         .font(.caption.weight(.bold))
+                        .lineLimit(1)
                     Spacer()
                     Text("\(leg.etaMinutes)m")
                         .font(.caption2)
+                        .lineLimit(1)
                         .opacity(0.85)
                 }
                 Text("\(leg.itemCount) item\(leg.itemCount == 1 ? "" : "s") · \(Currency.formatPaiseCompact(leg.breakdown.netPayablePaise))")
                     .font(.caption2.weight(.semibold))
                     .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
             }
             .foregroundStyle(.white)
             .padding(10)

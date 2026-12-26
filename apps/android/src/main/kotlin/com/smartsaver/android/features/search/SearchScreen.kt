@@ -6,6 +6,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -287,6 +289,7 @@ fun SearchScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun UnifiedProductCardItem(
     card: UnifiedProductCard,
@@ -318,15 +321,18 @@ private fun UnifiedProductCardItem(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(card.displayTitle, style = MaterialTheme.typography.titleMedium)
                     Spacer(modifier = Modifier.height(3.dp))
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
+                    FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         if (card.packSummary.isNotBlank()) {
                             Text(
                                 text = card.packSummary,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = SmartSaverColors.SlateMuted,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.align(Alignment.CenterVertically),
                             )
                         }
                         if (bestOffer != null) {
@@ -335,6 +341,9 @@ private fun UnifiedProductCardItem(
                                     text = unit,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = SmartSaverColors.EmeraldDark,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.align(Alignment.CenterVertically),
                                 )
                             }
                         }
@@ -343,6 +352,7 @@ private fun UnifiedProductCardItem(
                                 text = "Pack variance",
                                 containerColor = SmartSaverColors.AmberBg,
                                 contentColor = SmartSaverColors.AmberText,
+                                modifier = Modifier.align(Alignment.CenterVertically),
                             )
                         }
                     }
@@ -382,20 +392,29 @@ private fun UnifiedProductCardItem(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
                         ) {
-                            StoreChip(platformId = offer.platformId)
-                            EtaPill(etaMinutes = eta)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                StoreChip(platformId = offer.platformId)
+                                EtaPill(etaMinutes = eta)
+                            }
                             if (offer.packText.isNotBlank() && !offer.packText.equals(card.packSummary, ignoreCase = true)) {
                                 Text(
                                     text = offer.packText,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = SmartSaverColors.AmberText,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
                         }
+
+                        Spacer(modifier = Modifier.width(8.dp))
 
                         if (offer.inStock) {
                             Row(
@@ -407,6 +426,8 @@ private fun UnifiedProductCardItem(
                                         text = PricingFormatter.formatInr(offer.mrpPaise),
                                         style = MaterialTheme.typography.bodySmall,
                                         textDecoration = TextDecoration.LineThrough,
+                                        maxLines = 1,
+                                        softWrap = false,
                                     )
                                 }
                                 Text(
@@ -414,6 +435,8 @@ private fun UnifiedProductCardItem(
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold,
                                     color = if (isBest) SmartSaverColors.SavingsGreen else SmartSaverColors.SlateInk,
+                                    maxLines = 1,
+                                    softWrap = false,
                                 )
                             }
                         } else {

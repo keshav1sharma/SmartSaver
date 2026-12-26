@@ -145,6 +145,8 @@ struct SearchView: View {
             } else {
                 Text("\(appState.clusters.count) items")
                     .font(.caption)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
                     .foregroundStyle(.secondary)
             }
         }

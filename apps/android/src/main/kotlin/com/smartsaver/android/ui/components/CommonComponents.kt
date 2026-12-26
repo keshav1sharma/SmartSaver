@@ -53,6 +53,8 @@ fun StoreChip(
             style = MaterialTheme.typography.labelSmall,
             color = Color(meta.accentColorHex),
             fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            softWrap = false,
             modifier = Modifier.padding(horizontal = if (compact) 6.dp else 8.dp, vertical = 3.dp),
         )
     }
@@ -73,6 +75,8 @@ fun SavingsPill(
             style = MaterialTheme.typography.labelSmall,
             color = SmartSaverColors.SavingsGreen,
             fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            softWrap = false,
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
         )
     }
@@ -103,6 +107,8 @@ fun EtaPill(
                 text = "$etaMinutes min",
                 style = MaterialTheme.typography.labelSmall,
                 color = SmartSaverColors.SlateMuted,
+                maxLines = 1,
+                softWrap = false,
             )
         }
     }
@@ -125,6 +131,8 @@ fun StatusPill(
             style = MaterialTheme.typography.labelSmall,
             color = contentColor,
             fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            softWrap = false,
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
         )
     }
