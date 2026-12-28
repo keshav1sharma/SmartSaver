@@ -176,7 +176,8 @@ class ProviderHttpClient(
 
         val response = rateLimiter.withPermit {
             val capturedGeneration = sessionGenerationState.value
-            val cookieHeader = cookieBridge.getCookieHeader(url)
+            val hasExplicitCookie = headers.keys.any { it.equals(HttpHeaders.Cookie, ignoreCase = true) }
+            val cookieHeader = if (hasExplicitCookie) null else cookieBridge.getCookieHeader(url)
             val httpResponse = httpClient.request(url) {
                 this.method = method
                 headers.forEach { (name, value) ->

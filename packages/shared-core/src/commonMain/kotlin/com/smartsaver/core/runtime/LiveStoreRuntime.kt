@@ -262,6 +262,20 @@ class LiveStoreRuntime(
         connectors[platformId]?.signOut()
     }
 
+    suspend fun warmLiveStores(platforms: List<PlatformId>) = coroutineScope {
+        platforms
+            .filter { it != PlatformId.BLINKIT }
+            .mapNotNull { platformId ->
+                val cfg = currentConfigs()[platformId] ?: return@mapNotNull null
+                val origin = cfg.allowedOrigins.firstOrNull() ?: return@mapNotNull null
+                async {
+                    runCatching {
+                        sessionGate.ensureWarmed(platformId, cfg.capabilities.warmMode, origin)
+                    }
+                }
+            }.awaitAll()
+    }
+
     suspend fun refreshAllRemoteConfigs(): RemoteConfigSyncResult {
         val dbStatus = try {
             val healthResponse = backendHttpClient.get("$_backendBaseUrl/healthz")

@@ -178,7 +178,23 @@ class AndroidHiddenWebViewWarmer(
                 webView.loadUrl(origin)
             }
             finished.await()
+            awaitExpectedCookies(platformId, origin)
         }
+    }
+
+    private suspend fun awaitExpectedCookies(platformId: PlatformId, origin: String) {
+        val expected = EXPECTED_COOKIES[platformId] ?: return
+        val cm = CookieManager.getInstance()
+        val deadlineAttempts = MAX_COOKIE_POLL_ATTEMPTS
+        repeat(deadlineAttempts) {
+            val raw = cm.getCookie(origin).orEmpty()
+            if (expected.any { key -> raw.contains("$key=") }) {
+                cm.flush()
+                return
+            }
+            delay(COOKIE_POLL_INTERVAL_MS)
+        }
+        cm.flush()
     }
 
     override suspend fun dispose(platformId: PlatformId) {
@@ -239,5 +255,13 @@ class AndroidHiddenWebViewWarmer(
 
     companion object {
         private const val BRIDGE_NAME = "SmartSaverWarmBridge"
+        private const val COOKIE_POLL_INTERVAL_MS = 250L
+        private const val MAX_COOKIE_POLL_ATTEMPTS = 12
+        private val EXPECTED_COOKIES: Map<PlatformId, List<String>> = mapOf(
+            PlatformId.ZEPTO to listOf("aws-waf-token", "XSRF-TOKEN", "device_id", "session_id"),
+            PlatformId.INSTAMART to listOf("aws-waf-token", "__SW", "_device_id"),
+            PlatformId.BLINKIT to listOf("gr_1_deviceId"),
+            PlatformId.BBNOW to listOf("csurftoken", "_bb_vid"),
+        )
     }
 }
