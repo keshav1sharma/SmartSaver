@@ -60,11 +60,13 @@ data class PlaceSuggestion(
     val secondaryText: String,
     val sessionToken: String,
     val resolvedPin: DeliveryPin,
+    val needsDetailsLookup: Boolean = false,
 )
 
 interface PlacesAutocompleteClient {
     suspend fun autocomplete(query: String, sessionToken: String): List<PlaceSuggestion>
     suspend fun reverseGeocode(lat: Double, lng: Double): DeliveryPin? = null
+    suspend fun resolveSuggestion(suggestion: PlaceSuggestion): DeliveryPin = suggestion.resolvedPin
 }
 
 class LocalPlacesAutocompleteClient : PlacesAutocompleteClient {

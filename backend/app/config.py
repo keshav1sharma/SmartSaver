@@ -24,6 +24,8 @@ class Settings(BaseSettings):
     openai_judge_model: str = "gpt-4.1-nano"
     gemini_api_key: str | None = None
     gemini_judge_model: str = "gemini-2.5-flash-lite"
+    ola_maps_api_key: str | None = None
+    ola_maps_base_url: str = "https://api.olamaps.io"
     play_integrity_package_name: str = "com.smartsaver.android"
 
 
