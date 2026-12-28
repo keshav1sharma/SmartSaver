@@ -181,6 +181,9 @@ private fun SmartSaverRoot(
 
     LaunchedEffect(Unit) {
         container.hydrateBackendUrlFromPrefs()
+        runCatching { container.securePreferences.getSavedDeliveryPin() }
+            .getOrNull()
+            ?.let { savedPin -> pinViewModel.selectPin(savedPin) }
         container.refreshRemoteConfigs()
     }
 
@@ -364,6 +367,10 @@ private fun SmartSaverRoot(
                 AppTab.PIN -> PinPickerScreen(
                     viewModel = pinViewModel,
                     onPinConfirmed = {
+                        val selectedPin = pinViewModel.uiState.value.selectedPin
+                        scope.launch {
+                            runCatching { container.securePreferences.setSavedDeliveryPin(selectedPin) }
+                        }
                         basketViewModel.refreshComparison()
                         activeTab = AppTab.SEARCH
                     },

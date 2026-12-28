@@ -64,6 +64,7 @@ data class PlaceSuggestion(
 
 interface PlacesAutocompleteClient {
     suspend fun autocomplete(query: String, sessionToken: String): List<PlaceSuggestion>
+    suspend fun reverseGeocode(lat: Double, lng: Double): DeliveryPin? = null
 }
 
 class LocalPlacesAutocompleteClient : PlacesAutocompleteClient {

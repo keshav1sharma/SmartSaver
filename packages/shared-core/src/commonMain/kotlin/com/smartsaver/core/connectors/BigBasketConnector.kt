@@ -1,7 +1,9 @@
 package com.smartsaver.core.connectors
 
+import com.smartsaver.core.http.ChallengeRecovery
 import com.smartsaver.core.http.CookieBridge
 import com.smartsaver.core.http.ProviderHttpClient
+import com.smartsaver.core.http.ProviderHttpException
 import com.smartsaver.core.model.CartCheckoutInfo
 import com.smartsaver.core.model.CartFees
 import com.smartsaver.core.model.CartLineItem
@@ -19,6 +21,7 @@ import com.smartsaver.core.session.ProviderSessionGate
 import io.ktor.http.HttpMethod
 import io.ktor.http.encodeURLParameter
 import io.ktor.util.encodeBase64
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -41,6 +44,8 @@ class BigBasketConnector(
     private val sessionGate: ProviderSessionGate,
     private val cookieBridge: CookieBridge,
     private val delayFn: suspend (Long) -> Unit = { delay(it) },
+    private val challengeRecovery: ChallengeRecovery? = null,
+    private val userAgent: String? = null,
     private val json: Json = Json {
         ignoreUnknownKeys = true
         isLenient = true
@@ -58,15 +63,33 @@ class BigBasketConnector(
     override suspend fun checkServiceabilityAndEta(pin: DeliveryPin): StoreContext {
         injectGuestLatLngCookie(pin)
         return sessionGate.execute(platformId, activeWarmMode(), ORIGIN) {
-            val serviceableResp = httpClient.get(
-                url = "$ORIGIN/ui-svc/v1/serviceable/?lat=${pin.lat}&lng=${pin.lng}&send_all_serviceability=true",
-                headers = defaultHeaders(),
-            )
-            val headerResp = httpClient.get(
-                url = "$ORIGIN/ui-svc/v2/header/?send_door_info=true&send_address_set_by_user=true",
-                headers = defaultHeaders(),
-            )
-            parseServiceability(serviceableResp.body, headerResp.body, pin)
+            val svcUrl = "$ORIGIN/ui-svc/v1/serviceable/?lat=${pin.lat}&lng=${pin.lng}&send_all_serviceability=true"
+            val hdrUrl = "$ORIGIN/ui-svc/v2/header/?send_door_info=true&send_address_set_by_user=true"
+            val webSvc = sessionGate.fetchInPage(platformId, ORIGIN, svcUrl, "GET", defaultHeaders())
+            val serviceableBody = if (webSvc != null && webSvc.statusCode == 200) {
+                webSvc.body
+            } else {
+                httpClient.get(url = svcUrl, headers = defaultHeaders()).body
+            }
+            val webHdr = sessionGate.fetchInPage(platformId, ORIGIN, hdrUrl, "GET", defaultHeaders())
+            val headerBody = if (webHdr != null && webHdr.statusCode == 200) {
+                challengeRecovery?.reset(platformId)
+                webHdr.body
+            } else if (webHdr != null) {
+                ""
+            } else {
+                try {
+                    httpClient.get(url = hdrUrl, headers = defaultHeaders()).body
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (e: ProviderHttpException.ChallengeRequired) {
+                    challengeRecovery?.reset(platformId)
+                    ""
+                } catch (_: Throwable) {
+                    ""
+                }
+            }
+            parseServiceability(serviceableBody, headerBody, pin)
         }
     }
 
@@ -86,8 +109,20 @@ class BigBasketConnector(
 
             for (page in 1..maxPages) {
                 val url = "$ORIGIN/listing-svc/v2/products?type=ps&slug=${query.encodeURLParameter()}&page=$page"
-                val response = httpClient.get(url = url, headers = headers)
-                val parsed = parseSearchOffers(response.body)
+                val webFirst = sessionGate.fetchInPage(
+                    platformId = platformId,
+                    origin = ORIGIN,
+                    url = url,
+                    method = "GET",
+                    headers = headers,
+                )
+                val responseBody = if (webFirst != null && webFirst.statusCode == 200) {
+                    challengeRecovery?.reset(platformId)
+                    webFirst.body
+                } else {
+                    httpClient.get(url = url, headers = headers).body
+                }
+                val parsed = parseSearchOffers(responseBody)
                 offers.addAll(parsed.offers)
                 if (!parsed.hasMorePages || parsed.offers.isEmpty()) {
                     break
@@ -472,8 +507,16 @@ class BigBasketConnector(
                 val id = p["id"]?.asStringOrNull()
                     ?: p["id"]?.asLongOrNull()?.toString()
                     ?: continue
-                val title = p["desc"]?.asStringOrNull() ?: continue
-                val brand = p["brand"]?.asObjectOrNull()?.get("name")?.asStringOrNull()
+                val rawTitle = p["desc"]?.asStringOrNull()?.trim() ?: continue
+                val brand = p["brand"]?.asObjectOrNull()?.get("name")?.asStringOrNull()?.trim()
+                val title = if (
+                    !brand.isNullOrBlank() &&
+                    !rawTitle.startsWith(brand, ignoreCase = true)
+                ) {
+                    "$brand $rawTitle"
+                } else {
+                    rawTitle
+                }
                 val packText = p["w"]?.asStringOrNull()
                     ?: p["pack_desc"]?.asStringOrNull()
                     ?: ""
@@ -646,8 +689,9 @@ class BigBasketConnector(
         httpClient.currentConfig.knobs[name]?.value?.asLongOrNull() ?: default
 
     private fun defaultHeaders(): Map<String, String> = mapOf(
+        "Accept" to "application/json, text/plain, */*",
         "Content-Type" to "application/json",
-        "User-Agent" to MOBILE_BROWSER_UA,
+        "User-Agent" to (userAgent?.takeIf { it.isNotBlank() } ?: MOBILE_BROWSER_UA),
         "x-caller" to "bigbasket-pwa",
         "x-channel" to "BB-PWA",
         "x-entry-context" to ENTRY_CONTEXT,

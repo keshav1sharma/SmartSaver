@@ -28,6 +28,9 @@ data class PinPickerUiState(
     val sessionToken: String = UUID.randomUUID().toString(),
     val suggestions: List<PlaceSuggestion> = emptyList(),
     val isSearching: Boolean = false,
+    val isLocating: Boolean = false,
+    val locationError: String? = null,
+    val hasSearchedQuery: Boolean = false,
     val presets: List<DeliveryPin> = IndianLocalities.presets,
     val storeContexts: Map<PlatformId, StoreContext> = emptyMap(),
 )
@@ -77,9 +80,39 @@ class PinPickerViewModel(
     fun onQueryChanged(query: String) {
         _uiState.update { state ->
             val token = if (query.isBlank()) UUID.randomUUID().toString() else state.sessionToken
-            state.copy(query = query, sessionToken = token)
+            state.copy(
+                query = query,
+                sessionToken = token,
+                hasSearchedQuery = false,
+                locationError = null,
+            )
         }
         queryFlow.value = query
+    }
+
+    fun setLocating(locating: Boolean) {
+        _uiState.update { it.copy(isLocating = locating, locationError = if (locating) null else it.locationError) }
+    }
+
+    fun setLocationError(message: String?) {
+        _uiState.update { it.copy(isLocating = false, locationError = message) }
+    }
+
+    suspend fun resolveAndSelectGpsLocation(lat: Double, lng: Double, fallbackPin: DeliveryPin? = null): DeliveryPin {
+        val resolved = runCatching { placesClient.reverseGeocode(lat, lng) }.getOrNull()
+            ?: fallbackPin
+            ?: DeliveryPin(
+                addressId = "gps-${String.format(java.util.Locale.US, "%.4f_%.4f", lat, lng)}",
+                label = "Current GPS Location",
+                lat = lat,
+                lng = lng,
+                pincode = "",
+                formattedAddress = String.format(java.util.Locale.US, "GPS %.4f, %.4f", lat, lng),
+                city = "Detected",
+            )
+        selectPin(resolved)
+        _uiState.update { it.copy(isLocating = false, locationError = null) }
+        return resolved
     }
 
     fun selectPin(pin: DeliveryPin) {
@@ -89,6 +122,9 @@ class PinPickerViewModel(
                 query = "",
                 suggestions = emptyList(),
                 isSearching = false,
+                isLocating = false,
+                locationError = null,
+                hasSearchedQuery = false,
                 sessionToken = UUID.randomUUID().toString(),
             )
         }
@@ -106,13 +142,13 @@ class PinPickerViewModel(
 
     private suspend fun runAutocomplete(query: String) {
         if (query.isBlank()) {
-            _uiState.update { it.copy(suggestions = emptyList(), isSearching = false) }
+            _uiState.update { it.copy(suggestions = emptyList(), isSearching = false, hasSearchedQuery = false) }
             return
         }
-        _uiState.update { it.copy(isSearching = true) }
+        _uiState.update { it.copy(isSearching = true, locationError = null) }
         val token = _uiState.value.sessionToken
         val results = runCatching { placesClient.autocomplete(query, token) }.getOrDefault(emptyList())
-        _uiState.update { it.copy(suggestions = results, isSearching = false) }
+        _uiState.update { it.copy(suggestions = results, isSearching = false, hasSearchedQuery = true) }
     }
 
     private fun refreshStoreContexts(pin: DeliveryPin) {

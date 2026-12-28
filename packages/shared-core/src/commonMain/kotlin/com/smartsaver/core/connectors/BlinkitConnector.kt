@@ -366,35 +366,44 @@ class BlinkitConnector(
     }
 
     private fun parseOfferObject(data: JsonObject): StoreOffer? {
+        val cartItem = data["atc_action"]?.asObjectOrNull()
+            ?.get("add_to_cart")?.asObjectOrNull()
+            ?.get("cart_item")?.asObjectOrNull()
+
         val productId = data["product_id"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+            ?: data["meta"]?.asObjectOrNull()?.get("product_id")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+            ?: cartItem?.get("product_id")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+            ?: data["identity"]?.asObjectOrNull()?.get("id")?.jsonPrimitive?.contentOrNull
+                ?.takeIf { it.isNotBlank() && it.all(Char::isDigit) }
             ?: return null
-        val titleObj = data["title"]
-        val title = when (titleObj) {
-            is JsonObject -> titleObj["text"]?.jsonPrimitive?.contentOrNull
-            is JsonPrimitive -> titleObj.contentOrNull
-            else -> null
-        }?.trim().orEmpty()
+
+        val title = extractText(data["title"])
+            ?: extractText(data["name"])
+            ?: cartItem?.get("product_name")?.jsonPrimitive?.contentOrNull?.trim()
+            ?: cartItem?.get("display_name")?.jsonPrimitive?.contentOrNull?.trim()
+            ?: ""
         if (title.isEmpty()) return null
 
-        val pricePaise = parseRupeesToPaise(data["normal_price"] ?: data["price"]) ?: return null
-        val mrpPaise = parseRupeesToPaise(data["mrp"]) ?: pricePaise
+        val pricePaise = parseRupeesToPaise(data["normal_price"] ?: data["price"])
+            ?: parseRupeesToPaise(cartItem?.get("price"))
+            ?: return null
+        val mrpPaise = parseRupeesToPaise(data["mrp"])
+            ?: parseRupeesToPaise(cartItem?.get("mrp"))
+            ?: pricePaise
         val inventory = data["inventory"]?.jsonPrimitive?.intOrNull
+            ?: cartItem?.get("inventory")?.jsonPrimitive?.intOrNull
         val isSoldOut = data["is_sold_out"]?.jsonPrimitive?.booleanOrNull == true
         val productState = data["product_state"]?.jsonPrimitive?.contentOrNull.orEmpty()
         val inStock = !isSoldOut &&
             !productState.equals("out_of_stock", ignoreCase = true) &&
             (inventory == null || inventory > 0)
 
-        val brand = data["brand_name"]?.let { el ->
-            when (el) {
-                is JsonObject -> el["text"]?.jsonPrimitive?.contentOrNull
-                is JsonPrimitive -> el.contentOrNull
-                else -> null
-            }
-        }?.takeIf { it.isNotBlank() }
+        val brand = extractText(data["brand_name"])
+            ?: cartItem?.get("brand")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
 
-        val packText = data["variant"]?.jsonPrimitive?.contentOrNull
-            ?: data["unit"]?.jsonPrimitive?.contentOrNull
+        val packText = extractText(data["variant"])
+            ?: extractText(data["unit"])
+            ?: cartItem?.get("unit")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
             ?: ""
 
         val imageUrl = data["media_container"]?.asObjectOrNull()
@@ -402,7 +411,9 @@ class BlinkitConnector(
             ?.firstOrNull()?.asObjectOrNull()
             ?.get("image")?.asObjectOrNull()
             ?.get("url")?.jsonPrimitive?.contentOrNull
+            ?: data["image"]?.asObjectOrNull()?.get("url")?.jsonPrimitive?.contentOrNull
             ?: data["image_url"]?.jsonPrimitive?.contentOrNull
+            ?: cartItem?.get("image_url")?.jsonPrimitive?.contentOrNull
 
         return StoreOffer(
             platformId = PlatformId.BLINKIT,
@@ -417,6 +428,12 @@ class BlinkitConnector(
             cartHandle = ProviderCartHandle.Simple(productId),
         )
     }
+
+    private fun extractText(element: JsonElement?): String? = when (element) {
+        is JsonObject -> element["text"]?.jsonPrimitive?.contentOrNull
+        is JsonPrimitive -> element.contentOrNull
+        else -> null
+    }?.trim()?.takeIf { it.isNotEmpty() }
 
     private fun parseLiveBill(
         responseBody: String,
@@ -563,7 +580,11 @@ class BlinkitConnector(
 
 
 private fun parseRupeesToPaise(element: JsonElement?): Long? {
-    val primitive = element as? JsonPrimitive ?: return null
+    val primitive = when (element) {
+        is JsonObject -> element["text"] as? JsonPrimitive
+        is JsonPrimitive -> element
+        else -> null
+    } ?: return null
     val numeric = primitive.doubleOrNull
         ?: primitive.contentOrNull
             ?.replace("₹", "")

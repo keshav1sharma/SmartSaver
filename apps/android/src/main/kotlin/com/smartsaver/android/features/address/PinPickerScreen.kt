@@ -1,5 +1,16 @@
 package com.smartsaver.android.features.address
 
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.pm.PackageManager
+import android.location.Geocoder
+import android.location.Location
+import android.location.LocationManager
+import android.os.Build
+import android.os.CancellationSignal
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -28,10 +39,12 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
@@ -39,21 +52,32 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import com.smartsaver.android.data.StoreCatalog
 import com.smartsaver.android.ui.components.EtaPill
 import com.smartsaver.android.ui.components.StoreChip
 import com.smartsaver.android.ui.theme.SmartSaverColors
 import com.smartsaver.core.connectors.DeliveryPin
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
+import kotlin.coroutines.resume
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -62,6 +86,55 @@ fun PinPickerScreen(
     onPinConfirmed: () -> Unit = {},
 ) {
     val state by viewModel.uiState.collectAsState()
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
+
+    fun runGpsDetection() {
+        scope.launch {
+            viewModel.setLocating(true)
+            val location = fetchCurrentDeviceLocation(context)
+            if (location == null) {
+                viewModel.setLocationError("Could not detect GPS location. Ensure Location is turned on and try again.")
+                return@launch
+            }
+            val geocoderPin = reverseGeocodeWithAndroidGeocoder(context, location.latitude, location.longitude)
+            viewModel.resolveAndSelectGpsLocation(location.latitude, location.longitude, geocoderPin)
+            focusManager.clearFocus()
+            keyboardController?.hide()
+            onPinConfirmed()
+        }
+    }
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions(),
+    ) { grants ->
+        val granted = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        if (granted) {
+            runGpsDetection()
+        } else {
+            viewModel.setLocationError("Location permission denied. Search your area or pincode below instead.")
+        }
+    }
+
+    fun triggerGpsClick() {
+        val hasFine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
+        val hasCoarse = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
+        if (hasFine || hasCoarse) {
+            runGpsDetection()
+        } else {
+            permissionLauncher.launch(
+                arrayOf(
+                    Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION,
+                ),
+            )
+        }
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -82,6 +155,52 @@ fun PinPickerScreen(
 
         item {
             SelectedPinBanner(pin = state.selectedPin)
+        }
+
+        item {
+            OutlinedButton(
+                onClick = ::triggerGpsClick,
+                enabled = !state.isLocating,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, SmartSaverColors.EmeraldPrimary),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = SmartSaverColors.EmeraldPrimary),
+            ) {
+                if (state.isLocating) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = SmartSaverColors.EmeraldPrimary,
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Detecting GPS location...")
+                } else {
+                    Icon(
+                        Icons.Rounded.MyLocation,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Use current GPS location")
+                }
+            }
+        }
+
+        state.locationError?.let { errorMsg ->
+            item {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = SmartSaverColors.AmberBg,
+                    shape = RoundedCornerShape(10.dp),
+                ) {
+                    Text(
+                        text = errorMsg,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = SmartSaverColors.AmberText,
+                        modifier = Modifier.padding(12.dp),
+                    )
+                }
+            }
         }
 
         item {
@@ -138,6 +257,8 @@ fun PinPickerScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable {
+                            focusManager.clearFocus()
+                            keyboardController?.hide()
                             viewModel.selectSuggestion(suggestion)
                             onPinConfirmed()
                         },
@@ -161,6 +282,15 @@ fun PinPickerScreen(
                         }
                     }
                 }
+            }
+        } else if (state.hasSearchedQuery && !state.isSearching && state.query.trim().length >= 2) {
+            item {
+                Text(
+                    text = "No matching localities found — try a neighborhood name or 6-digit pincode.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = SmartSaverColors.SlateMuted,
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                )
             }
         }
 
@@ -411,4 +541,75 @@ private fun OpenFreeMapPreviewCard(
             }
         }
     }
+}
+
+@SuppressLint("MissingPermission")
+private suspend fun fetchCurrentDeviceLocation(context: Context): Location? {
+    val locationManager = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return null
+    val providers = listOf(
+        LocationManager.GPS_PROVIDER,
+        LocationManager.NETWORK_PROVIDER,
+        LocationManager.PASSIVE_PROVIDER,
+    ).filter { provider ->
+        runCatching { locationManager.isProviderEnabled(provider) }.getOrDefault(false)
+    }
+    if (providers.isEmpty()) return null
+
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        for (provider in providers.filter { it != LocationManager.PASSIVE_PROVIDER }) {
+            val fresh = withTimeoutOrNull(7_000L) {
+                suspendCancellableCoroutine<Location?> { cont ->
+                    val signal = CancellationSignal()
+                    cont.invokeOnCancellation { signal.cancel() }
+                    runCatching {
+                        locationManager.getCurrentLocation(
+                            provider,
+                            signal,
+                            ContextCompat.getMainExecutor(context),
+                        ) { loc ->
+                            if (cont.isActive) cont.resume(loc)
+                        }
+                    }.onFailure {
+                        if (cont.isActive) cont.resume(null)
+                    }
+                }
+            }
+            if (fresh != null) return fresh
+        }
+    }
+
+    return providers.mapNotNull { provider ->
+        runCatching { locationManager.getLastKnownLocation(provider) }.getOrNull()
+    }.maxByOrNull { it.time }
+}
+
+private suspend fun reverseGeocodeWithAndroidGeocoder(
+    context: Context,
+    lat: Double,
+    lng: Double,
+): DeliveryPin? = withContext(Dispatchers.IO) {
+    if (!Geocoder.isPresent()) return@withContext null
+    runCatching {
+        val geocoder = Geocoder(context, Locale("en", "IN"))
+        @Suppress("DEPRECATION")
+        val addr = geocoder.getFromLocation(lat, lng, 1)?.firstOrNull() ?: return@runCatching null
+        val label = listOfNotNull(addr.subLocality, addr.thoroughfare, addr.featureName, addr.locality)
+            .firstOrNull { !it.isNullOrBlank() }
+            ?: "Current Location"
+        val city = addr.locality ?: addr.subAdminArea ?: addr.adminArea ?: "India"
+        val postcode = addr.postalCode.orEmpty()
+        val formatted = (0..addr.maxAddressLineIndex)
+            .mapNotNull { idx -> addr.getAddressLine(idx)?.takeIf { it.isNotBlank() } }
+            .joinToString(", ")
+            .ifBlank { listOfNotNull(label, city, postcode.takeIf { it.isNotBlank() }).joinToString(", ") }
+        DeliveryPin(
+            addressId = "gps-${String.format(Locale.US, "%.4f_%.4f", lat, lng)}",
+            label = label,
+            lat = lat,
+            lng = lng,
+            pincode = postcode,
+            formattedAddress = formatted,
+            city = city,
+        )
+    }.getOrNull()
 }

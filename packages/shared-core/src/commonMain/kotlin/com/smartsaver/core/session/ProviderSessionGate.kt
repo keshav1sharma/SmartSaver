@@ -14,8 +14,8 @@ data class SessionGateTimeouts(
     val warmTimeoutMs: Long = DEFAULT_WARM_TIMEOUT_MS,
 ) {
     companion object {
-        const val DEFAULT_COLD_TIMEOUT_MS: Long = 6_000L
-        const val DEFAULT_WARM_TIMEOUT_MS: Long = 4_000L
+        const val DEFAULT_COLD_TIMEOUT_MS: Long = 15_000L
+        const val DEFAULT_WARM_TIMEOUT_MS: Long = 10_000L
     }
 }
 
@@ -87,6 +87,24 @@ class ProviderSessionGate(
             block()
         }
     }
+
+    suspend fun fetchInPage(
+        platformId: PlatformId,
+        origin: String,
+        url: String,
+        method: String = "GET",
+        headers: Map<String, String> = emptyMap(),
+        body: String? = null,
+        timeoutMs: Long = timeouts.warmTimeoutMs,
+    ): WebViewFetchResponse? = warmer.fetchInPage(
+        platformId = platformId,
+        origin = origin,
+        url = url,
+        method = method,
+        headers = headers,
+        body = body,
+        timeoutMs = timeoutMs,
+    )
 
     private suspend fun runCoalescedWarm(
         platformId: PlatformId,

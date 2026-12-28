@@ -1,6 +1,7 @@
 package com.smartsaver.android.data
 
 import android.content.Context
+import android.webkit.WebSettings
 import com.smartsaver.android.BuildConfig
 import com.smartsaver.android.storage.SecurePreferences
 import com.smartsaver.core.AndroidCookieBridge
@@ -55,15 +56,39 @@ data class BackendSyncUiState(
 class AppContainer(context: Context) {
     private val appContext = context.applicationContext
     val securePreferences = SecurePreferences(appContext)
-    val placesClient: PlacesAutocompleteClient = LocalPlacesAutocompleteClient()
+    private val geocodingHttpClient: HttpClient = HttpClient(OkHttp) {
+        followRedirects = true
+    }
+
+    val placesClient: PlacesAutocompleteClient = RemotePlacesAutocompleteClient(
+        httpClient = geocodingHttpClient,
+    )
 
     private val apiJson = Json {
         ignoreUnknownKeys = true
         encodeDefaults = true
     }
 
+    private val webViewUserAgent: String = runCatching {
+        WebSettings.getDefaultUserAgent(appContext)
+    }.getOrDefault(FALLBACK_MOBILE_UA)
+
     private val storeHttpClient: HttpClient = HttpClient(OkHttp) {
         followRedirects = true
+        engine {
+            addInterceptor { chain ->
+                val original = chain.request()
+                val existingUa = original.header("User-Agent")
+                val req = if (existingUa.isNullOrBlank() || existingUa.contains("ktor-client", ignoreCase = true)) {
+                    original.newBuilder()
+                        .header("User-Agent", webViewUserAgent)
+                        .build()
+                } else {
+                    original
+                }
+                chain.proceed(req)
+            }
+        }
     }
 
     private val backendHttpClient: HttpClient = HttpClient(OkHttp) {
@@ -86,6 +111,7 @@ class AppContainer(context: Context) {
         cookieBridge = cookieBridge,
         warmer = hiddenWebViewWarmer,
         initialBackendBaseUrl = BuildConfig.MATCH_API_BASE_URL,
+        userAgent = webViewUserAgent,
         json = apiJson,
     )
 
@@ -222,4 +248,9 @@ class AppContainer(context: Context) {
     }
 
     val defaultPin: DeliveryPin = IndianLocalities.defaultPin
+
+    companion object {
+        private const val FALLBACK_MOBILE_UA =
+            "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+    }
 }

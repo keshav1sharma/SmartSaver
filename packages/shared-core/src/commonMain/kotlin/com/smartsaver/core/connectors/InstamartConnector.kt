@@ -77,24 +77,104 @@ class InstamartConnector(
                 put("is_pre_search_tag", false)
             }.toString()
 
-            val headers = defaultHeaders() + ("priority" to "u=4")
+            suspend fun buildSearchHeaders(): Map<String, String> {
+                val cookies = parseCookies(cookieBridge.getCookieHeader(ORIGIN))
+                val rawDeviceId = cookies["deviceId"] ?: cookies["_device_id"] ?: cookies["sw_device_id"]
+                val deviceId = rawDeviceId
+                    ?.removePrefix("s%3A")
+                    ?.removePrefix("s:")
+                    ?.substringBefore('.')
+                    ?.takeIf { it.isNotBlank() }
+                return buildMap {
+                    putAll(defaultHeaders())
+                    put("priority", "u=4")
+                    if (!deviceId.isNullOrBlank()) {
+                        put("x-device-id", deviceId)
+                    }
+                }
+            }
+
+            suspend fun tryWebViewSearch(fallbackStoreId: String?): List<StoreOffer>? {
+                val webResp = sessionGate.fetchInPage(
+                    platformId = platformId,
+                    origin = ORIGIN,
+                    url = SEARCH_URL,
+                    method = "POST",
+                    headers = buildSearchHeaders(),
+                    body = body,
+                ) ?: return null
+                if (webResp.statusCode != 200) return null
+                if (isBodyRateLimited(webResp.body)) {
+                    val locBody = buildJsonObject {
+                        put(
+                            "data",
+                            buildJsonObject {
+                                put("lat", round7(pin.lat))
+                                put("lng", round7(pin.lng))
+                                put("address", pin.formattedAddress)
+                                put("addressId", pin.addressId)
+                                put("annotation", pin.label)
+                                put("name", pin.label)
+                                put("clientId", "INSTAMART-APP")
+                            },
+                        )
+                    }.toString()
+                    val locResp = sessionGate.fetchInPage(
+                        platformId = platformId,
+                        origin = ORIGIN,
+                        url = SELECT_LOCATION_URL,
+                        method = "POST",
+                        headers = buildSearchHeaders(),
+                        body = locBody,
+                    )
+                    val refreshedId = locResp?.takeIf { it.statusCode == 200 }
+                        ?.let { parseServiceability(it.body, pin).darkStoreId }
+                        ?: fallbackStoreId
+                    val retryResp = sessionGate.fetchInPage(
+                        platformId = platformId,
+                        origin = ORIGIN,
+                        url = SEARCH_URL,
+                        method = "POST",
+                        headers = buildSearchHeaders(),
+                        body = body,
+                    ) ?: return null
+                    if (retryResp.statusCode != 200 || isBodyRateLimited(retryResp.body)) return null
+                    challengeRecovery?.reset(platformId)
+                    return parseSearchOffers(retryResp.body, refreshedId)
+                }
+                challengeRecovery?.reset(platformId)
+                return parseSearchOffers(webResp.body, fallbackStoreId)
+            }
+
+            tryWebViewSearch(context.darkStoreId)?.takeIf { it.isNotEmpty() }?.let { return@execute it }
+
+            val headers = buildSearchHeaders()
             val response = try {
                 val first = httpClient.post(SEARCH_URL, body = body, headers = headers)
-                if (first.statusCode == HTTP_TOO_MANY_REQUESTS) {
-                    val refreshedContext = selectLocation(pin)
-                    val retried = httpClient.post(SEARCH_URL, body = body, headers = headers)
-                    return@execute parseSearchOffers(retried.body, refreshedContext.darkStoreId ?: context.darkStoreId)
+                if (first.statusCode == HTTP_TOO_MANY_REQUESTS || isBodyRateLimited(first.body)) {
+                    val refreshedContext = runCatching { selectLocation(pin) }.getOrNull()
+                    val retryHeaders = buildSearchHeaders()
+                    val retried = httpClient.post(SEARCH_URL, body = body, headers = retryHeaders)
+                    return@execute parseSearchOffers(retried.body, refreshedContext?.darkStoreId ?: context.darkStoreId)
                 }
                 first
             } catch (e: ProviderHttpException.ChallengeRequired) {
                 if (e.statusCode != HTTP_TOO_MANY_REQUESTS) throw e
                 challengeRecovery?.reset(platformId)
-                val refreshedContext = selectLocation(pin)
-                val retried = httpClient.post(SEARCH_URL, body = body, headers = headers)
-                return@execute parseSearchOffers(retried.body, refreshedContext.darkStoreId ?: context.darkStoreId)
+                val refreshedContext = runCatching { selectLocation(pin) }.getOrNull()
+                val retryHeaders = buildSearchHeaders()
+                val retried = httpClient.post(SEARCH_URL, body = body, headers = retryHeaders)
+                return@execute parseSearchOffers(retried.body, refreshedContext?.darkStoreId ?: context.darkStoreId)
             }
             parseSearchOffers(response.body, context.darkStoreId)
         }
+    }
+
+    private fun isBodyRateLimited(rawBody: String): Boolean {
+        val statusCode = runCatching {
+            json.parseToJsonElement(rawBody).jsonObject["statusCode"]?.asIntOrNull()
+        }.getOrNull()
+        return statusCode == HTTP_TOO_MANY_REQUESTS
     }
 
     override suspend fun fetchLiveBill(
@@ -340,40 +420,65 @@ class InstamartConnector(
 
             for (itemElement in items) {
                 val itemObj = itemElement.asObjectOrNull() ?: continue
+                val variations = itemObj["variations"]?.asArrayOrNull().orEmpty()
+                val firstVar = variations.firstOrNull()?.asObjectOrNull()
                 val productId = itemObj["product_id"]?.asStringOrNull()
+                    ?: itemObj["productId"]?.asStringOrNull()
                     ?: itemObj["id"]?.asStringOrNull()
+                    ?: firstVar?.get("spinId")?.asStringOrNull()
+                    ?: firstVar?.get("skuId")?.asStringOrNull()
                     ?: continue
                 val itemTitle = itemObj["display_name"]?.asStringOrNull()
+                    ?: itemObj["displayName"]?.asStringOrNull()
                     ?: itemObj["name"]?.asStringOrNull()
                     ?: continue
                 val brand = itemObj["brand"]?.asStringOrNull()
-                val variations = itemObj["variations"]?.asArrayOrNull().orEmpty()
+                    ?: firstVar?.get("brandName")?.asStringOrNull()
+                val itemInStock = itemObj["inStock"]?.asBooleanOrNull()
+                    ?: itemObj["isAvail"]?.asBooleanOrNull()
 
                 for (varElement in variations) {
                     val v = varElement.asObjectOrNull() ?: continue
-                    val itemId = v["id"]?.asStringOrNull() ?: continue
-                    val spin = v["spin"]?.asStringOrNull().orEmpty()
-                    val storeId = v["store_id"]?.asStringOrNull() ?: fallbackStoreId.orEmpty()
+                    val itemId = v["id"]?.asStringOrNull()
+                        ?: v["skuId"]?.asStringOrNull()
+                        ?: continue
+                    val spin = v["spin"]?.asStringOrNull()
+                        ?: v["spinId"]?.asStringOrNull()
+                        ?: ""
+                    val storeId = v["store_id"]?.asStringOrNull()
+                        ?: v["podId"]?.asStringOrNull()
+                        ?: fallbackStoreId.orEmpty()
 
                     val priceObj = v["price"]?.asObjectOrNull()
                     val offerPaise = v["offer_price_paise"]?.asLongOrNull()
-                        ?: rupeesElementToPaise(v["offer_price"] ?: priceObj?.get("offer_price"))
-                        ?: rupeesElementToPaise(priceObj?.get("store_price") ?: v["store_price"])
+                        ?: moneyElementToPaise(v["offer_price"] ?: priceObj?.get("offer_price") ?: priceObj?.get("offerPrice"))
+                        ?: moneyElementToPaise(priceObj?.get("store_price") ?: v["store_price"])
+                        ?: moneyElementToPaise(v["mrp"] ?: priceObj?.get("mrp"))
                         ?: continue
                     val mrpPaise = v["mrp_paise"]?.asLongOrNull()
-                        ?: rupeesElementToPaise(v["mrp"] ?: priceObj?.get("mrp"))
+                        ?: moneyElementToPaise(v["mrp"] ?: priceObj?.get("mrp"))
                         ?: offerPaise
 
-                    val inStockFlag = v["inStock"]?.asBooleanOrNull() ?: v["isAvail"]?.asBooleanOrNull()
-                    val inventory = v["inventory"]?.asIntOrNull()
-                    val inStock = inStockFlag ?: ((inventory ?: 1) > 0)
+                    val inventoryObj = v["inventory"]?.asObjectOrNull()
+                    val inStockFlag = v["inStock"]?.asBooleanOrNull()
+                        ?: v["isAvail"]?.asBooleanOrNull()
+                        ?: inventoryObj?.get("inStock")?.asBooleanOrNull()
+                        ?: itemInStock
+                    val inventoryCount = v["inventory"]?.asIntOrNull()
+                    val inStock = inStockFlag ?: ((inventoryCount ?: 1) > 0)
 
-                    val title = v["display_name"]?.asStringOrNull() ?: itemTitle
+                    val title = v["display_name"]?.asStringOrNull()
+                        ?: v["displayName"]?.asStringOrNull()
+                        ?: itemTitle
                     val weightGrams = v["weightInGrams"]?.asIntOrNull()
                     val packText = v["quantity"]?.asStringOrNull()
+                        ?: v["quantityDescription"]?.asStringOrNull()
                         ?: weightGrams?.let { "${it} g" }
                         ?: ""
                     val imageUrl = v["images"]?.asArrayOrNull()?.firstOrNull()?.asStringOrNull()
+                        ?: v["imageIds"]?.asArrayOrNull()?.firstOrNull()?.asStringOrNull()?.let { id ->
+                            if (id.startsWith("http")) id else "https://instamart-media-assets.swiggy.com/swiggy/image/upload/fl_lossy,f_auto,q_auto,h_600/$id"
+                        }
 
                     offers.add(
                         StoreOffer(
@@ -490,6 +595,7 @@ class InstamartConnector(
     )
 
     private fun defaultHeaders(): Map<String, String> = mapOf(
+        "Accept" to "application/json, text/plain, */*",
         "Origin" to ORIGIN,
         "Referer" to "$ORIGIN/instamart",
         "Content-Type" to "application/json",
@@ -529,6 +635,19 @@ internal fun rupeesElementToPaise(element: JsonElement?): Long? {
     val primitive = element as? JsonPrimitive ?: return null
     val number = primitive.doubleOrNull ?: return null
     return round(number * 100.0).toLong()
+}
+
+internal fun moneyElementToPaise(element: JsonElement?): Long? {
+    if (element is JsonObject) {
+        val units = element["units"]?.asLongOrNull()
+            ?: element["units"]?.asStringOrNull()?.toLongOrNull()
+            ?: return null
+        val nanos = element["nanos"]?.asLongOrNull()
+            ?: element["nanos"]?.asStringOrNull()?.toLongOrNull()
+            ?: 0L
+        return units * 100L + round(nanos / 10_000_000.0).toLong()
+    }
+    return rupeesElementToPaise(element)
 }
 
 internal fun JsonElement.asObjectOrNull(): JsonObject? = this as? JsonObject

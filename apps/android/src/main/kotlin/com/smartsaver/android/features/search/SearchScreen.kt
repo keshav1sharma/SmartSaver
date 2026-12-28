@@ -46,6 +46,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextDecoration
@@ -67,6 +69,7 @@ import com.smartsaver.core.domain.MatchFreshness
 import com.smartsaver.core.domain.UnifiedProductCard
 import com.smartsaver.core.model.PlatformId
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SearchScreen(
     viewModel: SearchViewModel,
@@ -77,6 +80,8 @@ fun SearchScreen(
 ) {
     val state by viewModel.uiState.collectAsState()
     val basketState by basketViewModel.uiState.collectAsState()
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
 
     LazyColumn(
         modifier = Modifier
@@ -159,7 +164,13 @@ fun SearchScreen(
                 singleLine = true,
                 shape = RoundedCornerShape(14.dp),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { viewModel.submitSearch() }),
+                keyboardActions = KeyboardActions(
+                    onSearch = {
+                        focusManager.clearFocus()
+                        keyboardController?.hide()
+                        viewModel.submitSearch()
+                    },
+                ),
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedContainerColor = SmartSaverColors.SurfaceWhite,
                     unfocusedContainerColor = SmartSaverColors.SurfaceWhite,
@@ -178,7 +189,11 @@ fun SearchScreen(
             ) {
                 state.quickChips.forEach { chip ->
                     SuggestionChip(
-                        onClick = { viewModel.selectQuickChip(chip) },
+                        onClick = {
+                            focusManager.clearFocus()
+                            keyboardController?.hide()
+                            viewModel.selectQuickChip(chip)
+                        },
                         label = {
                             Text(chip, style = MaterialTheme.typography.labelMedium)
                         },
@@ -190,67 +205,77 @@ fun SearchScreen(
 
         if (state.isLoading || state.completedStores.isNotEmpty()) {
             item {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    StoreCatalog.activeM1Platforms.forEach { platformId ->
-                        val isDone = platformId in state.completedStores
-                        val isPending = platformId in state.pendingStores
-                        val hasError = platformId in state.storeErrors
-                        Surface(
-                            color = when {
-                                hasError -> SmartSaverColors.AmberBg
-                                isDone -> SmartSaverColors.SavingsBg
-                                else -> SmartSaverColors.SurfaceWhite
-                            },
-                            shape = RoundedCornerShape(999.dp),
-                            border = BorderStroke(1.dp, SmartSaverColors.BorderLight),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        StoreCatalog.activeM1Platforms.forEach { platformId ->
+                            val isDone = platformId in state.completedStores
+                            val isPending = platformId in state.pendingStores
+                            val hasError = platformId in state.storeErrors
+                            Surface(
+                                color = when {
+                                    hasError -> SmartSaverColors.AmberBg
+                                    isDone -> SmartSaverColors.SavingsBg
+                                    else -> SmartSaverColors.SurfaceWhite
+                                },
+                                shape = RoundedCornerShape(999.dp),
+                                border = BorderStroke(1.dp, SmartSaverColors.BorderLight),
                             ) {
-                                Text(
-                                    text = StoreCatalog.metadata(platformId).displayName,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = when {
-                                        hasError -> SmartSaverColors.AmberText
-                                        isDone -> SmartSaverColors.SavingsGreen
-                                        else -> SmartSaverColors.SlateMuted
-                                    },
-                                )
-                                if (isPending) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(11.dp),
-                                        strokeWidth = 1.5.dp,
-                                        color = SmartSaverColors.EmeraldPrimary,
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Text(
+                                        text = StoreCatalog.metadata(platformId).displayName,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = when {
+                                            hasError -> SmartSaverColors.AmberText
+                                            isDone -> SmartSaverColors.SavingsGreen
+                                            else -> SmartSaverColors.SlateMuted
+                                        },
                                     )
-                                } else if (isDone && !hasError) {
-                                    Icon(
-                                        Icons.Rounded.CheckCircle,
-                                        contentDescription = null,
-                                        tint = SmartSaverColors.SavingsGreen,
-                                        modifier = Modifier.size(13.dp),
-                                    )
+                                    if (isPending) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(11.dp),
+                                            strokeWidth = 1.5.dp,
+                                            color = SmartSaverColors.EmeraldPrimary,
+                                        )
+                                    } else if (isDone && !hasError) {
+                                        Icon(
+                                            Icons.Rounded.CheckCircle,
+                                            contentDescription = null,
+                                            tint = SmartSaverColors.SavingsGreen,
+                                            modifier = Modifier.size(13.dp),
+                                        )
+                                    }
                                 }
                             }
                         }
-                    }
-                    if (!state.isLoading && state.cards.isNotEmpty()) {
-                        val freshnessLabel = when (state.matchFreshness) {
-                            MatchFreshness.CANONICAL -> "Matched"
-                            MatchFreshness.PROVISIONAL -> "Provisional"
-                            MatchFreshness.UNMERGED_LOCAL -> "Unmerged"
+                        if (!state.isLoading && state.cards.isNotEmpty()) {
+                            val freshnessLabel = when (state.matchFreshness) {
+                                MatchFreshness.CANONICAL -> "Matched"
+                                MatchFreshness.PROVISIONAL -> "Provisional"
+                                MatchFreshness.UNMERGED_LOCAL -> "Unmerged"
+                            }
+                            StatusPill(
+                                text = freshnessLabel,
+                                containerColor = Color(0xFFE0F2FE),
+                                contentColor = Color(0xFF0369A1),
+                            )
                         }
-                        StatusPill(
-                            text = freshnessLabel,
-                            containerColor = Color(0xFFE0F2FE),
-                            contentColor = Color(0xFF0369A1),
+                    }
+                    if (!state.isLoading && state.storeErrors.isNotEmpty() && state.cards.isNotEmpty()) {
+                        val summary = state.storeErrors.entries.joinToString(" · ") { (platform, msg) ->
+                            "${StoreCatalog.metadata(platform).displayName}: $msg"
+                        }
+                        Text(
+                            text = summary,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = SmartSaverColors.AmberText,
                         )
                     }
                 }
@@ -265,12 +290,53 @@ fun SearchScreen(
                     subtitle = "Tap a staple chip above or search across Blinkit, Zepto, Instamart, and BB Now.",
                 )
             }
+        } else if (state.isLoading && state.cards.isEmpty()) {
+            item {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = SmartSaverColors.SurfaceWhite,
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, SmartSaverColors.BorderLight),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(20.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            strokeWidth = 2.dp,
+                            color = SmartSaverColors.EmeraldPrimary,
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "Comparing prices across stores...",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = SmartSaverColors.SlateInk,
+                            )
+                            Text(
+                                text = "Waiting for all stores to respond so common items appear grouped together.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = SmartSaverColors.SlateMuted,
+                            )
+                        }
+                    }
+                }
+            }
         } else if (!state.isLoading && state.cards.isEmpty()) {
             item {
+                val errorDetails = state.storeErrors.entries
+                    .joinToString("\n") { (platform, msg) ->
+                        "${StoreCatalog.metadata(platform).displayName}: $msg"
+                    }
                 EmptyStateCard(
                     icon = Icons.Rounded.Search,
                     title = "No matching items",
-                    subtitle = "Try searching for \"Amul\", \"Atta\", \"Oil\", or \"Eggs\".",
+                    subtitle = if (errorDetails.isNotBlank()) {
+                        errorDetails
+                    } else {
+                        "Try searching for \"Amul\", \"Atta\", \"Oil\", or \"Eggs\"."
+                    },
                 )
             }
         } else {
@@ -412,7 +478,11 @@ private fun UnifiedProductCardItem(
                                 StoreChip(platformId = offer.platformId)
                                 EtaPill(etaMinutes = eta)
                             }
-                            if (offer.packText.isNotBlank() && !offer.packText.equals(card.packSummary, ignoreCase = true)) {
+                            if (
+                                offer.packText.isNotBlank() &&
+                                !offer.packText.equals(card.packSummary, ignoreCase = true) &&
+                                !PricingFormatter.areEquivalentPacks(offer.packText, card.packSummary)
+                            ) {
                                 Text(
                                     text = offer.packText,
                                     style = MaterialTheme.typography.labelSmall,

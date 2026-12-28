@@ -2,8 +2,23 @@ package com.smartsaver.core.session
 
 import com.smartsaver.core.model.PlatformId
 
+data class WebViewFetchResponse(
+    val statusCode: Int,
+    val body: String,
+)
+
 interface HiddenWebViewWarmer {
     suspend fun warm(platformId: PlatformId, origin: String, timeoutMs: Long)
+
+    suspend fun fetchInPage(
+        platformId: PlatformId,
+        origin: String,
+        url: String,
+        method: String = "GET",
+        headers: Map<String, String> = emptyMap(),
+        body: String? = null,
+        timeoutMs: Long = 10_000L,
+    ): WebViewFetchResponse? = null
 
     suspend fun dispose(platformId: PlatformId)
 

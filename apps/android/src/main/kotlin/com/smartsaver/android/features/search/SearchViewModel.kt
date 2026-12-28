@@ -6,6 +6,8 @@ import com.smartsaver.core.connectors.StoreContext
 import com.smartsaver.core.domain.MatchFreshness
 import com.smartsaver.core.domain.SearchUseCase
 import com.smartsaver.core.domain.UnifiedProductCard
+import com.smartsaver.core.domain.UnifiedProductOffer
+import com.smartsaver.core.model.MatchType
 import com.smartsaver.core.model.PlatformId
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -70,6 +72,8 @@ class SearchViewModel(
                     hasSearched = true,
                     storeErrors = emptyMap(),
                     completedStores = emptySet(),
+                    cards = emptyList(),
+                    cardIds = emptyList(),
                 )
             }
 
@@ -80,21 +84,27 @@ class SearchViewModel(
                 storeContexts = storeContextsProvider(),
                 sessionGenerations = sessionGenerationsProvider(),
             ).collect { searchState ->
-                val sortedCards = searchState.clusters.map { card ->
-                    card.copy(
-                        offers = card.offers.sortedWith(
-                            compareBy({ !it.offer.inStock }, { it.offer.pricePaise }),
-                        ),
-                    )
+                if (!searchState.isComplete) {
+                    _uiState.update {
+                        it.copy(
+                            isLoading = true,
+                            pendingStores = searchState.pendingStores,
+                            completedStores = searchState.completedStores,
+                            storeErrors = searchState.storeErrors,
+                        )
+                    }
+                    return@collect
                 }
-                val cardIds = buildUniqueCardIds(sortedCards)
+
+                val rankedCards = rankAndDedupeCards(searchState.clusters, query)
+                val cardIds = buildUniqueCardIds(rankedCards)
                 _uiState.update {
                     it.copy(
-                        isLoading = !searchState.isComplete,
-                        pendingStores = searchState.pendingStores,
+                        isLoading = false,
+                        pendingStores = emptySet(),
                         completedStores = searchState.completedStores,
                         storeErrors = searchState.storeErrors,
-                        cards = sortedCards,
+                        cards = rankedCards,
                         cardIds = cardIds,
                         matchFreshness = searchState.matchFreshness,
                     )
@@ -102,6 +112,61 @@ class SearchViewModel(
             }
         }
     }
+}
+
+internal fun rankAndDedupeCards(
+    cards: List<UnifiedProductCard>,
+    query: String,
+): List<UnifiedProductCard> {
+    val queryTokens = query
+        .lowercase()
+        .split(Regex("\\s+"))
+        .map { it.trim() }
+        .filter { it.length >= 2 }
+
+    val deduped = cards.mapNotNull { card ->
+        val bestByStore = card.offers
+            .groupBy { it.offer.platformId }
+            .values
+            .map { storeOffers ->
+                storeOffers.minWith(
+                    compareBy<UnifiedProductOffer>(
+                        { !it.offer.inStock },
+                        { it.matchType != MatchType.EXACT },
+                        { it.offer.pricePaise },
+                    ),
+                )
+            }
+            .sortedWith(
+                compareBy<UnifiedProductOffer>(
+                    { !it.offer.inStock },
+                    { it.offer.pricePaise },
+                ),
+            )
+        if (bestByStore.isEmpty()) {
+            null
+        } else {
+            card.copy(
+                offers = bestByStore,
+                hasPackVariance = bestByStore.any { it.matchType == MatchType.PACK_VARIANCE },
+            )
+        }
+    }
+
+    return deduped.sortedWith(
+        compareBy<UnifiedProductCard>(
+            { -it.offers.size },
+            { it.offers.none { offer -> offer.offer.inStock } },
+            { card ->
+                val titleLower = card.displayTitle.lowercase()
+                val matches = queryTokens.count { token -> titleLower.contains(token) }
+                -matches
+            },
+            { card ->
+                card.offers.firstOrNull { it.offer.inStock }?.offer?.pricePaise ?: Long.MAX_VALUE
+            },
+        ),
+    )
 }
 
 private fun buildUniqueCardIds(cards: List<UnifiedProductCard>): List<String> {

@@ -9,10 +9,13 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.smartsaver.core.connectors.DeliveryPin
 import com.smartsaver.core.model.PlatformId
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import java.security.KeyStore
 import java.util.Base64
 import javax.crypto.Cipher
@@ -137,10 +140,21 @@ class SecurePreferences(
         }
     }
 
+    suspend fun getSavedDeliveryPin(): DeliveryPin? {
+        val raw = getEncryptedString(SAVED_DELIVERY_PIN_KEY) ?: return null
+        return runCatching { pinJson.decodeFromString<DeliveryPin>(raw) }.getOrNull()
+    }
+
+    suspend fun setSavedDeliveryPin(pin: DeliveryPin) {
+        putEncryptedString(SAVED_DELIVERY_PIN_KEY, pinJson.encodeToString(pin))
+    }
+
     private fun sessionGenerationKey(platformId: PlatformId) =
         longPreferencesKey("session_generation_${platformId.wireName}")
 
     companion object {
         private val BACKEND_BASE_URL_KEY = stringPreferencesKey("backend_base_url")
+        private const val SAVED_DELIVERY_PIN_KEY = "saved_delivery_pin"
+        private val pinJson = Json { ignoreUnknownKeys = true }
     }
 }

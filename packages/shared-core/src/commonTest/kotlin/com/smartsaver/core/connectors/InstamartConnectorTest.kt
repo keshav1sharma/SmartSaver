@@ -572,4 +572,77 @@ class InstamartConnectorTest {
         assertEquals(1, offers.size)
         assertEquals("98765", (offers.first().cartHandle as ProviderCartHandle.Instamart).storeId)
     }
+
+    @Test
+    fun searchParsesCamelCaseItemCollectionCardSchema() = runTest {
+        val client = mockHttpClient {
+            respond(
+                content = """
+                {
+                  "data": {
+                    "cards": [
+                      {
+                        "card": {
+                          "card": {
+                            "gridElements": {
+                              "infoWithStyle": {
+                                "items": [
+                                  {
+                                    "displayName": "Nandini Pasteurised Toned Milk",
+                                    "brand": "Nandini",
+                                    "inStock": true,
+                                    "variations": [
+                                      {
+                                        "skuId": "59HIYGZIMQ",
+                                        "spinId": "Q3L8WG2OTP",
+                                        "quantityDescription": "500 ml",
+                                        "displayName": "Nandini Pasteurised Toned Milk",
+                                        "brandName": "Nandini",
+                                        "podId": "1405035",
+                                        "price": {
+                                          "mrp": { "currencyCode": "INR", "units": "27", "nanos": 0 },
+                                          "offerPrice": { "currencyCode": "INR", "units": "26", "nanos": 500000000 }
+                                        },
+                                        "inventory": { "inStock": true },
+                                        "imageIds": ["NI_CATALOG/IMAGES/milk.png"]
+                                      }
+                                    ]
+                                  }
+                                ]
+                              }
+                            }
+                          }
+                        }
+                      }
+                    ]
+                  }
+                }
+                """.trimIndent(),
+                status = HttpStatusCode.OK,
+                headers = headersOf(HttpHeaders.ContentType, "application/json"),
+            )
+        }
+
+        val bridge = InMemoryCookieBridge()
+        val connector = InstamartConnector(
+            httpClient = ProviderHttpClient(instamartConfig(), client, bridge),
+            sessionGate = ProviderSessionGate(warmer = RecordingWarmer()),
+            cookieBridge = bridge,
+        )
+
+        val offers = connector.search("milk", StoreContext(PlatformId.INSTAMART, samplePin.addressId), samplePin)
+        assertEquals(1, offers.size)
+        val first = offers.first()
+        assertEquals("59HIYGZIMQ", first.catalogId)
+        assertEquals("Nandini Pasteurised Toned Milk", first.title)
+        assertEquals("Nandini", first.brand)
+        assertEquals("500 ml", first.packText)
+        assertEquals(2650L, first.pricePaise)
+        assertEquals(2700L, first.mrpPaise)
+        assertTrue(first.inStock)
+        val handle = first.cartHandle as ProviderCartHandle.Instamart
+        assertEquals("Q3L8WG2OTP", handle.spin)
+        assertEquals("1405035", handle.storeId)
+        assertTrue(first.imageUrl?.endsWith("NI_CATALOG/IMAGES/milk.png") == true)
+    }
 }
