@@ -358,6 +358,74 @@ class BlinkitConnectorTest {
         assertTrue(signedOut)
     }
 
+    @Test
+    fun searchParsesCurrentSnippetLayoutWithFormattedRupeePrices() = runTest {
+        val bridge = FakeCookieBridge()
+        val liveFixture = """
+            {
+              "is_success": true,
+              "response": {
+                "snippets": [
+                  {
+                    "data": {
+                      "identity": { "id": "product_container" },
+                      "title": { "text": "Showing results for \"milk\"" }
+                    },
+                    "widget_type": "image_text_vr_type_header"
+                  },
+                  {
+                    "data": {
+                      "identity": { "id": "735586" },
+                      "name": { "text": "Country Delight 25 g High Protein Milk" },
+                      "variant": { "text": "450 ml" },
+                      "normal_price": { "text": "₹57" },
+                      "mrp": { "text": "₹60" },
+                      "inventory": 1,
+                      "is_sold_out": false,
+                      "product_state": "available",
+                      "image": { "url": "https://cdn.grofers.com/example-milk.png" },
+                      "atc_action": {
+                        "add_to_cart": {
+                          "cart_item": {
+                            "product_id": 735586,
+                            "product_name": "Country Delight 25 g High Protein Milk",
+                            "price": 57,
+                            "mrp": 60,
+                            "unit": "450 ml",
+                            "brand": "Country Delight",
+                            "image_url": "https://cdn.grofers.com/example-milk.png"
+                          }
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+        """.trimIndent()
+        val mockEngine = MockEngine {
+            respond(
+                content = liveFixture,
+                status = HttpStatusCode.OK,
+                headers = headersOf(HttpHeaders.ContentType, "application/json"),
+            )
+        }
+        val client = ProviderHttpClient(blinkitConfig(), HttpClient(mockEngine), bridge)
+        val connector = BlinkitConnector(client, bridge)
+
+        val offers = connector.search("milk", StoreContext(PlatformId.BLINKIT, "addr-1"), pin)
+        assertEquals(1, offers.size)
+        val first = offers.first()
+        assertEquals("735586", first.catalogId)
+        assertEquals("Country Delight 25 g High Protein Milk", first.title)
+        assertEquals("Country Delight", first.brand)
+        assertEquals("450 ml", first.packText)
+        assertEquals(5700L, first.pricePaise)
+        assertEquals(6000L, first.mrpPaise)
+        assertTrue(first.inStock)
+        assertEquals("https://cdn.grofers.com/example-milk.png", first.imageUrl)
+    }
+
     companion object {
         private val SEARCH_FIXTURE = """
             {

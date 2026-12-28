@@ -231,11 +231,19 @@ async def cluster_search_results(
         if not placed:
             tier1_groups.append((idx, parsed, [(idx, "exact")]))
 
-    for rep_item, rep_parsed, tier1_members in tier1_groups:
+    for _rep_item, rep_parsed, tier1_members in tier1_groups:
+        best_title = max(
+            (m.item.raw_title for m, _ in tier1_members),
+            key=lambda t: (
+                bool(rep_parsed.brand and t.lower().startswith(rep_parsed.brand.lower())),
+                bool(rep_parsed.brand and rep_parsed.brand.lower() in t.lower()),
+                len(t),
+            ),
+        )
         clusters.append(
             MatchCluster(
                 canonical_sku_id=None,
-                display_title=rep_item.item.raw_title,
+                display_title=best_title,
                 pack_summary=rep_parsed.pack_summary,
                 offers=[
                     ClusterOffer(

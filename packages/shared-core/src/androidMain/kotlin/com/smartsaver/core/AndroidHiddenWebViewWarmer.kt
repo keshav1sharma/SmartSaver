@@ -12,19 +12,135 @@ import androidx.webkit.WebViewFeature
 import com.smartsaver.core.config.CompiledAllowlists
 import com.smartsaver.core.model.PlatformId
 import com.smartsaver.core.session.HiddenWebViewWarmer
+import com.smartsaver.core.session.WebViewFetchResponse
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import org.json.JSONObject
+import org.json.JSONTokener
 import java.io.ByteArrayInputStream
+import java.util.concurrent.atomic.AtomicLong
 
 class AndroidHiddenWebViewWarmer(
     private val context: Context,
 ) : HiddenWebViewWarmer {
     private val mutex = Mutex()
     private val webViews = mutableMapOf<PlatformId, WebView>()
+    private val fetchIdCounter = AtomicLong(0L)
+
+    override suspend fun fetchInPage(
+        platformId: PlatformId,
+        origin: String,
+        url: String,
+        method: String,
+        headers: Map<String, String>,
+        body: String?,
+        timeoutMs: Long,
+    ): WebViewFetchResponse? {
+        require(CompiledAllowlists.isOriginAllowed(platformId, origin)) {
+            "Origin not allowed for ${platformId.wireName}: $origin"
+        }
+        require(CompiledAllowlists.isOriginAllowed(platformId, url)) {
+            "URL origin not allowed for ${platformId.wireName}: $url"
+        }
+
+        val currentUrl = withContext(Dispatchers.Main) {
+            mutex.withLock { webViews[platformId] }?.url
+        }
+        if (currentUrl.isNullOrBlank() || !currentUrl.startsWith("https://")) {
+            warm(platformId, origin, timeoutMs.coerceAtLeast(6_000L))
+        }
+
+        val webView = withContext(Dispatchers.Main) {
+            getOrCreateWebView(platformId, origin)
+        }
+        val reqId = "ss_${fetchIdCounter.incrementAndGet()}"
+        val safeHeaders = headers.filterKeys { key ->
+            val lower = key.lowercase()
+            lower != "user-agent" &&
+                lower != "origin" &&
+                lower != "referer" &&
+                lower != "cookie" &&
+                lower != "content-length" &&
+                lower != "accept-charset" &&
+                lower != "alt-used" &&
+                lower != "priority"
+        }
+        val headersJson = JSONObject(safeHeaders).toString()
+        val urlLiteral = JSONObject.quote(url)
+        val methodLiteral = JSONObject.quote(method.uppercase())
+        val reqIdLiteral = JSONObject.quote(reqId)
+        val bodyExpr = if (body != null) JSONObject.quote(body) else "undefined"
+
+        val originBase = CompiledAllowlists.extractHttpsOrigin(origin)
+        val urlBase = CompiledAllowlists.extractHttpsOrigin(url)
+        val isSameOrigin = originBase != null && originBase.equals(urlBase, ignoreCase = true)
+        val credentialsMode = if (isSameOrigin) "include" else "omit"
+
+        val startJs = """
+            (function() {
+              window.__ssFetch = window.__ssFetch || {};
+              var key = $reqIdLiteral;
+              window.__ssFetch[key] = "__PENDING__";
+              var opts = { method: $methodLiteral, credentials: '$credentialsMode', headers: $headersJson };
+              var bodyVal = $bodyExpr;
+              if (bodyVal !== undefined) { opts.body = bodyVal; }
+              fetch($urlLiteral, opts)
+                .then(function(r) {
+                  return r.text().then(function(t) {
+                    window.__ssFetch[key] = JSON.stringify({ status: r.status, body: t });
+                  });
+                })
+                .catch(function(e) {
+                  window.__ssFetch[key] = JSON.stringify({ status: -1, body: String(e && e.message ? e.message : e) });
+                });
+            })();
+        """.trimIndent()
+
+        return withTimeout(timeoutMs) {
+            withContext(Dispatchers.Main) {
+                webView.evaluateJavascript(startJs, null)
+            }
+            var result: WebViewFetchResponse? = null
+            var missingPolls = 0
+            while (result == null) {
+                delay(70L)
+                val pollDeferred = CompletableDeferred<String?>()
+                withContext(Dispatchers.Main) {
+                    webView.evaluateJavascript(
+                        "(function(){ if(!window.__ssFetch || !($reqIdLiteral in window.__ssFetch)) return '__GONE__'; var v = window.__ssFetch[$reqIdLiteral]; if (v === '__PENDING__') return null; delete window.__ssFetch[$reqIdLiteral]; return v; })()",
+                    ) { value ->
+                        pollDeferred.complete(value)
+                    }
+                }
+                val raw = pollDeferred.await()
+                if (raw == "\"__GONE__\"") {
+                    missingPolls += 1
+                    if (missingPolls >= 2) {
+                        break
+                    }
+                    continue
+                }
+                if (!raw.isNullOrBlank() && raw != "null") {
+                    val decoded = runCatching {
+                        JSONTokener(raw).nextValue() as? String
+                    }.getOrNull()
+                    if (!decoded.isNullOrBlank()) {
+                        val obj = JSONObject(decoded)
+                        val status = obj.optInt("status", -1)
+                        val respBody = obj.optString("body", "")
+                        result = if (status > 0) WebViewFetchResponse(status, respBody) else null
+                        if (status <= 0) break
+                    }
+                }
+            }
+            result
+        }
+    }
 
     override suspend fun warm(platformId: PlatformId, origin: String, timeoutMs: Long) {
         require(CompiledAllowlists.isOriginAllowed(platformId, origin)) {

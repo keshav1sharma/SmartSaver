@@ -40,6 +40,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -402,6 +403,13 @@ private fun StoreAccountCard(
                 Switch(
                     checked = account.includeWalletCredit,
                     onCheckedChange = onToggleWallet,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = SmartSaverColors.SurfaceWhite,
+                        checkedTrackColor = SmartSaverColors.EmeraldPrimary,
+                        uncheckedThumbColor = SmartSaverColors.SurfaceWhite,
+                        uncheckedTrackColor = Color(0xFFCBD5E1),
+                        uncheckedBorderColor = Color(0xFF94A3B8),
+                    ),
                 )
             }
 

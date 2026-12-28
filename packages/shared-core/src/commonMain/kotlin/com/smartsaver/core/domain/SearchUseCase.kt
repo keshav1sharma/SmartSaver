@@ -356,6 +356,6 @@ class SearchUseCase(
         }
 
     companion object {
-        const val DEFAULT_PER_STORE_TIMEOUT_MS = 6_000L
+        const val DEFAULT_PER_STORE_TIMEOUT_MS = 15_000L
     }
 }

@@ -66,6 +66,7 @@ class LiveStoreRuntime(
     warmer: HiddenWebViewWarmer,
     initialBackendBaseUrl: String,
     bundledConfigs: Map<PlatformId, ProviderConfig> = BundledProviderConfigs.all,
+    private val userAgent: String? = null,
     private val json: Json = DefaultJson,
 ) {
     val configStore: ProviderConfigStore = ProviderConfigStore(database, json)
@@ -142,6 +143,7 @@ class LiveStoreRuntime(
                 httpClient = providerClients.getValue(PlatformId.ZEPTO),
                 cookieBridge = cookieBridge,
                 sessionGate = sessionGate,
+                challengeRecovery = challengeRecoveries.getValue(PlatformId.ZEPTO),
             ),
             PlatformId.INSTAMART to InstamartConnector(
                 httpClient = providerClients.getValue(PlatformId.INSTAMART),
@@ -153,6 +155,8 @@ class LiveStoreRuntime(
                 httpClient = providerClients.getValue(PlatformId.BBNOW),
                 sessionGate = sessionGate,
                 cookieBridge = cookieBridge,
+                challengeRecovery = challengeRecoveries.getValue(PlatformId.BBNOW),
+                userAgent = userAgent,
             ),
             PlatformId.FLIPKART_MINUTES to FlipkartMinutesConnector(
                 httpClient = providerClients.getValue(PlatformId.FLIPKART_MINUTES),
@@ -348,7 +352,7 @@ class LiveStoreRuntime(
     }
 
     companion object {
-        const val DEFAULT_LIVE_SEARCH_TIMEOUT_MS: Long = 12_000L
+        const val DEFAULT_LIVE_SEARCH_TIMEOUT_MS: Long = 15_000L
 
         val DefaultJson: Json = Json {
             ignoreUnknownKeys = true
