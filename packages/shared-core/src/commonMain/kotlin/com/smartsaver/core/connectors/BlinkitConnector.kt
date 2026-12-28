@@ -15,6 +15,8 @@ import com.smartsaver.core.model.ProviderCartHandle
 import com.smartsaver.core.model.QuoteFreshness
 import com.smartsaver.core.model.QuoteStatus
 import com.smartsaver.core.model.ShadowCartLedger
+import com.smartsaver.core.model.WarmMode
+import com.smartsaver.core.session.ProviderSessionGate
 import io.ktor.http.encodeURLQueryComponent
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -46,6 +48,7 @@ class BlinkitConnector(
     private val tokenProvider: suspend () -> BlinkitSessionTokens? = { null },
     private val tokenRefresher: suspend () -> BlinkitSessionTokens? = { null },
     private val onSignOutCallback: (suspend () -> Unit)? = null,
+    private val sessionGate: ProviderSessionGate? = null,
 ) : StoreConnector {
     override val platformId: PlatformId = PlatformId.BLINKIT
 
@@ -183,23 +186,64 @@ class BlinkitConnector(
             LOCAL_STORAGE_CART_KEY to buildLocalStorageCartJson(items),
         )
 
+        sessionGate?.let { gate ->
+            runCatching {
+                gate.ensureWarmed(PlatformId.BLINKIT, WarmMode.HIDDEN_WEBVIEW, BASE_URL)
+            }
+        }
         val deviceId = extractCookieValue(cookieBridge.getCookieHeader(BASE_URL), DEVICE_ID_COOKIE)
-        val shareCartUrl = runCatching {
-            val shareHeaders = buildMap {
-                putAll(defaultHeaders())
-                put("lat", pin.lat.toString())
-                put("lon", pin.lng.toString())
-                if (!deviceId.isNullOrBlank()) {
-                    put("device_id", deviceId)
+
+        val shareHeaders = buildMap {
+            putAll(defaultHeaders())
+            put("Referer", DEFAULT_CHECKOUT_URL)
+            put("lat", pin.lat.toString())
+            put("lon", pin.lng.toString())
+            if (!deviceId.isNullOrBlank()) {
+                put("device_id", deviceId)
+            }
+        }
+        val shareBody = buildShareCartRequestBody(items)
+        val shareUrl = "$BASE_URL/v1/assist/cart/share"
+        var shareError: String? = null
+
+        val inPageResponse = sessionGate?.let { gate ->
+            runCatching {
+                gate.fetchInPage(
+                    platformId = PlatformId.BLINKIT,
+                    origin = BASE_URL,
+                    url = shareUrl,
+                    method = "POST",
+                    headers = shareHeaders,
+                    body = shareBody,
+                )
+            }.getOrNull()
+        }
+
+        val shareCartUrl = when {
+            inPageResponse != null && inPageResponse.statusCode in 200..299 -> {
+                parseShareCartDeeplink(inPageResponse.body).also { parsed ->
+                    if (parsed == null) {
+                        shareError = "Blinkit share response did not include a cart link."
+                    }
                 }
             }
-            val response = httpClient.post(
-                url = "$BASE_URL/v1/assist/cart/share",
-                body = buildShareCartRequestBody(items),
-                headers = shareHeaders,
-            )
-            parseShareCartDeeplink(response.body)
-        }.getOrNull()
+            inPageResponse != null -> {
+                shareError = "Blinkit share HTTP ${inPageResponse.statusCode}: ${inPageResponse.body.take(120)}"
+                null
+            }
+            else -> {
+                runCatching {
+                    val response = httpClient.post(
+                        url = shareUrl,
+                        body = shareBody,
+                        headers = shareHeaders,
+                    )
+                    parseShareCartDeeplink(response.body)
+                }.onFailure { err ->
+                    shareError = err.message ?: "Failed to create Blinkit share-cart link."
+                }.getOrNull()
+            }
+        }
 
         return CheckoutSyncResult(
             synced = true,
@@ -208,6 +252,7 @@ class BlinkitConnector(
             localStoragePayload = localStoragePayload,
             requiresIndexedDbClear = false,
             updatedLedger = ledger,
+            errorMessage = shareError,
         )
     }
 
@@ -297,23 +342,30 @@ class BlinkitConnector(
     }
 
     private fun buildShareCartRequestBody(items: List<DesiredCartItem>): String {
-        val totalItems = items.sumOf { it.quantity }
-        val totalValueRupees = items.sumOf { it.unitPricePaise * it.quantity } / 100L
+        val grouped = items.groupBy { it.productId() }
+        val shareLines = grouped.map { (productId, entries) ->
+            val first = entries.first()
+            val qty = entries.sumOf { it.quantity }
+            val unitRupees = (first.unitPricePaise / 100.0).roundToLong()
+            Triple(productId, first, qty to unitRupees)
+        }
+        val totalItems = shareLines.sumOf { it.third.first }
+        val totalValueRupees = shareLines.sumOf { it.third.second * it.third.first }
         val payload = buildJsonObject {
-            put("show_share_cart_preview", false)
             put("total_items", totalItems)
             put("cart_value", totalValueRupees)
             put(
                 "items",
                 buildJsonArray {
-                    items.forEach { item ->
+                    shareLines.forEach { (productId, item, qtyAndPrice) ->
+                        val (qty, unitRupees) = qtyAndPrice
                         add(
                             buildJsonObject {
-                                put("product_id", item.productId())
+                                put("product_id", productId)
                                 put("name", item.title)
-                                put("image_url", "")
-                                put("mrp", item.mrpPaise / 100L)
-                                put("quantity", item.quantity)
+                                put("image_url", item.imageUrl.orEmpty())
+                                put("mrp", unitRupees)
+                                put("quantity", qty)
                             },
                         )
                     }
@@ -531,6 +583,9 @@ class BlinkitConnector(
         val root = parseJsonObject(responseBody)
         val data = root["data"]?.asObjectOrNull() ?: return null
         return data["deferred_deeplink"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+            ?: data["share_link"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+            ?: data["deeplink"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+            ?: data["url"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
     }
 
     private fun errorQuote(status: QuoteStatus, etaMinutes: Int?): CartQuote = CartQuote(

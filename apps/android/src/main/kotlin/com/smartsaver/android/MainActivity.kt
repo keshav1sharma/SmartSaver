@@ -3,6 +3,7 @@ package com.smartsaver.android
 import android.content.Intent
 import android.os.Bundle
 import android.webkit.CookieManager
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -209,14 +210,16 @@ private fun SmartSaverRoot(
     fun buildDesiredItemsForQuote(quote: CartQuote): List<DesiredCartItem> {
         val basketByKey = basketViewModel.uiState.value.items
         return quote.lineItems.map { line ->
-            val knownHandle = basketByKey.firstNotNullOfOrNull { spec ->
+            val matchedOffer = basketByKey.firstNotNullOfOrNull { spec ->
                 spec.knownOffersByPlatform[quote.platformId]
                     ?.takeIf { it.catalogId == line.catalogId }
-                    ?.cartHandle
-                    ?: spec.knownHandlesByPlatform[quote.platformId]
-            } ?: ProviderCartHandle.Simple(
-                productId = line.catalogId,
-            )
+            }
+            val knownHandle = matchedOffer?.cartHandle
+                ?: basketByKey.firstNotNullOfOrNull { spec ->
+                    spec.knownHandlesByPlatform[quote.platformId]
+                        ?.takeIf { spec.knownOffersByPlatform[quote.platformId]?.catalogId == line.catalogId }
+                }
+                ?: ProviderCartHandle.Simple(productId = line.catalogId)
             DesiredCartItem(
                 catalogId = line.catalogId,
                 title = line.title,
@@ -224,6 +227,7 @@ private fun SmartSaverRoot(
                 unitPricePaise = line.unitPricePaise,
                 mrpPaise = line.mrpPaise,
                 cartHandle = knownHandle,
+                imageUrl = matchedOffer?.imageUrl,
             )
         }
     }
@@ -284,6 +288,7 @@ private fun SmartSaverRoot(
                 val storeContext = pinViewModel.uiState.value.storeContexts[quote.platformId]
                     ?: StoreContext(platformId = quote.platformId, addressId = pin.addressId)
                 val desiredItems = buildDesiredItemsForQuote(quote)
+                var shareCartError: String? = null
                 val shareCartUrl = if (!isDemo && desiredItems.isNotEmpty()) {
                     val outcome = container.createCheckoutSyncUseCase(false).syncSingleLane(
                         basketId = "active-${pin.pincode}",
@@ -292,16 +297,34 @@ private fun SmartSaverRoot(
                         context = storeContext,
                         pin = pin,
                     )
-                    (outcome as? CheckoutSyncOutcome.Synced)?.result?.shareCartUrl
+                    when (outcome) {
+                        is CheckoutSyncOutcome.Synced -> {
+                            shareCartError = outcome.result.errorMessage
+                            outcome.result.shareCartUrl
+                        }
+                        is CheckoutSyncOutcome.Failed -> {
+                            shareCartError = outcome.reason
+                            null
+                        }
+                        else -> null
+                    }
                 } else {
                     null
-                } ?: config.deepLinks.checkoutCandidates.firstOrNull()
+                }
+                if (!isDemo && quote.platformId == PlatformId.BLINKIT && shareCartUrl.isNullOrBlank()) {
+                    Toast.makeText(
+                        context,
+                        shareCartError ?: "Could not create Blinkit share-cart link — opening Blinkit",
+                        Toast.LENGTH_LONG,
+                    ).show()
+                }
+                val finalShareUrl = shareCartUrl ?: config.deepLinks.checkoutCandidates.firstOrNull()
 
                 CheckoutWebViewActivity.launchNativeHandoff(
                     context = context,
                     platformId = quote.platformId,
                     config = config,
-                    shareCartUrl = shareCartUrl,
+                    shareCartUrl = finalShareUrl,
                 )
             }
         }
