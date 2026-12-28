@@ -34,13 +34,14 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -57,20 +58,22 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.smartsaver.android.data.StoreCatalog
 import com.smartsaver.android.ui.components.EtaPill
 import com.smartsaver.android.ui.components.StoreChip
-import com.smartsaver.android.ui.theme.SmartSaverColors
+import com.smartsaver.android.ui.theme.BotanicalMonoStyle
+import com.smartsaver.android.ui.theme.SmartSaverTheme
+import com.smartsaver.android.ui.theme.tabularNums
 import com.smartsaver.core.connectors.DeliveryPin
+import com.smartsaver.core.connectors.StoreContext
+import com.smartsaver.core.model.PlatformId
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -90,6 +93,8 @@ fun PinPickerScreen(
     val scope = rememberCoroutineScope()
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
+    val scheme = MaterialTheme.colorScheme
+    val colors = SmartSaverTheme.colors
 
     fun runGpsDetection() {
         scope.launch {
@@ -136,248 +141,335 @@ fun PinPickerScreen(
         }
     }
 
-    LazyColumn(
+    Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(SmartSaverColors.CanvasWarm),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+            .background(scheme.background),
     ) {
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("Delivery Pin", style = MaterialTheme.typography.headlineSmall)
-                Text(
-                    "Choose your area to check dark-store prices and live ETAs.",
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
-        }
-
-        item {
-            SelectedPinBanner(pin = state.selectedPin)
-        }
-
-        item {
-            OutlinedButton(
-                onClick = ::triggerGpsClick,
-                enabled = !state.isLocating,
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, SmartSaverColors.EmeraldPrimary),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = SmartSaverColors.EmeraldPrimary),
-            ) {
-                if (state.isLocating) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(16.dp),
-                        strokeWidth = 2.dp,
-                        color = SmartSaverColors.EmeraldPrimary,
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Detecting GPS location...")
-                } else {
-                    Icon(
-                        Icons.Rounded.MyLocation,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Use current GPS location")
-                }
-            }
-        }
-
-        state.locationError?.let { errorMsg ->
-            item {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    color = SmartSaverColors.AmberBg,
-                    shape = RoundedCornerShape(10.dp),
+        // Header
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            color = scheme.surface,
+        ) {
+            Column {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Text(
-                        text = errorMsg,
+                        text = "Delivery Pin",
+                        style = MaterialTheme.typography.headlineLarge,
+                        color = scheme.onSurface,
+                    )
+                    Text(
+                        text = "Choose your area to check dark-store prices and live ETAs.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = SmartSaverColors.AmberText,
-                        modifier = Modifier.padding(12.dp),
+                        color = scheme.onSurfaceVariant,
+                    )
+                }
+                HorizontalDivider(color = scheme.outlineVariant)
+            }
+        }
+
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(scheme.background),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            // Active Pin Hero Card
+            item {
+                SelectedPinBanner(pin = state.selectedPin)
+            }
+
+            // GPS Detection Button
+            item {
+                OutlinedButton(
+                    onClick = ::triggerGpsClick,
+                    enabled = !state.isLocating,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, scheme.primary),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = colors.chipSurface,
+                        contentColor = scheme.primary,
+                    ),
+                    contentPadding = PaddingValues(vertical = 12.dp),
+                ) {
+                    if (state.isLocating) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = scheme.primary,
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Detecting GPS location...", style = MaterialTheme.typography.labelLarge)
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.MyLocation,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Use current GPS location", style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+            }
+
+            state.locationError?.let { errorMsg ->
+                item {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        color = colors.amberBg,
+                        shape = RoundedCornerShape(12.dp),
+                    ) {
+                        Text(
+                            text = errorMsg,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.amberText,
+                            modifier = Modifier.padding(12.dp),
+                        )
+                    }
+                }
+            }
+
+            // OpenFreeMap Preview Card
+            item {
+                OpenFreeMapPreviewCard(
+                    pin = state.selectedPin,
+                    storeContexts = state.storeContexts,
+                )
+            }
+
+            // Search Area Input
+            item {
+                OutlinedTextField(
+                    value = state.query,
+                    onValueChange = viewModel::onQueryChanged,
+                    modifier = Modifier.fillMaxWidth(),
+                    placeholder = {
+                        Text(
+                            text = "Search area or pincode",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = scheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.Search,
+                            contentDescription = null,
+                            tint = scheme.onSurfaceVariant,
+                        )
+                    },
+                    trailingIcon = {
+                        when {
+                            state.isSearching -> CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = scheme.primary,
+                            )
+                            state.query.isNotEmpty() -> IconButton(onClick = { viewModel.onQueryChanged("") }) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Clear search",
+                                    tint = scheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = scheme.onSurface),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = colors.cardSurface,
+                        unfocusedContainerColor = colors.cardSurface,
+                        focusedBorderColor = scheme.primary,
+                        unfocusedBorderColor = scheme.outlineVariant,
+                        cursorColor = scheme.primary,
+                    ),
+                )
+            }
+
+            if (state.suggestions.isNotEmpty()) {
+                item {
+                    Text(
+                        text = "Matching localities",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = scheme.onSurface,
+                    )
+                }
+                items(state.suggestions, key = { it.placeId }) { suggestion ->
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                focusManager.clearFocus()
+                                keyboardController?.hide()
+                                viewModel.selectSuggestion(suggestion, onResolved = onPinConfirmed)
+                            },
+                        color = colors.cardSurface,
+                        shape = RoundedCornerShape(20.dp),
+                        border = BorderStroke(1.dp, scheme.outlineVariant),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .background(colors.savingsBg, CircleShape),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.LocationOn,
+                                    contentDescription = null,
+                                    tint = scheme.primary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = suggestion.primaryText,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = scheme.onSurface,
+                                )
+                                Text(
+                                    text = suggestion.secondaryText,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = scheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+            } else if (state.hasSearchedQuery && !state.isSearching && state.query.trim().length >= PinPickerViewModel.MIN_QUERY_LENGTH) {
+                item {
+                    Text(
+                        text = "No matching localities found — try a neighborhood name or 6-digit pincode.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 4.dp),
                     )
                 }
             }
-        }
 
-        item {
-            OpenFreeMapPreviewCard(
-                pin = state.selectedPin,
-                storeContexts = state.storeContexts,
-            )
-        }
-
-        item {
-            OutlinedTextField(
-                value = state.query,
-                onValueChange = viewModel::onQueryChanged,
-                modifier = Modifier.fillMaxWidth(),
-                placeholder = {
-                    Text(
-                        text = "Search PG, building, area, or pincode",
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                },
-                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                trailingIcon = {
-                    when {
-                        state.isSearching -> CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
-                        )
-                        state.query.isNotEmpty() -> IconButton(onClick = { viewModel.onQueryChanged("") }) {
-                            Icon(Icons.Rounded.Close, contentDescription = "Clear search")
-                        }
-                    }
-                },
-                singleLine = true,
-                shape = RoundedCornerShape(14.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = SmartSaverColors.SurfaceWhite,
-                    unfocusedContainerColor = SmartSaverColors.SurfaceWhite,
-                    focusedBorderColor = SmartSaverColors.EmeraldPrimary,
-                    unfocusedBorderColor = SmartSaverColors.BorderLight,
-                ),
-            )
-        }
-
-        if (state.suggestions.isNotEmpty()) {
+            // Quick-select Indian Localities
             item {
                 Text(
-                    "Matching localities",
+                    text = "Quick-select Indian localities",
                     style = MaterialTheme.typography.titleMedium,
+                    color = scheme.onSurface,
                 )
             }
-            items(state.suggestions, key = { it.placeId }) { suggestion ->
+
+            items(state.presets, key = { it.addressId }) { preset ->
+                val isSelected = preset.addressId == state.selectedPin.addressId
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable {
-                            focusManager.clearFocus()
-                            keyboardController?.hide()
-                            viewModel.selectSuggestion(suggestion, onResolved = onPinConfirmed)
+                            viewModel.selectPin(preset)
+                            onPinConfirmed()
                         },
-                    color = SmartSaverColors.SurfaceWhite,
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, SmartSaverColors.BorderLight),
+                    color = if (isSelected) colors.savingsBg else colors.cardSurface,
+                    shape = RoundedCornerShape(20.dp),
+                    border = BorderStroke(
+                        width = if (isSelected) 2.dp else 1.dp,
+                        color = if (isSelected) scheme.primary else scheme.outlineVariant,
+                    ),
                 ) {
                     Row(
-                        modifier = Modifier.padding(14.dp),
+                        modifier = Modifier.padding(16.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Icon(
-                            Icons.Rounded.LocationOn,
-                            contentDescription = null,
-                            tint = SmartSaverColors.EmeraldPrimary,
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(suggestion.primaryText, style = MaterialTheme.typography.titleMedium)
-                            Text(suggestion.secondaryText, style = MaterialTheme.typography.bodySmall)
-                        }
-                    }
-                }
-            }
-        } else if (state.hasSearchedQuery && !state.isSearching && state.query.trim().length >= PinPickerViewModel.MIN_QUERY_LENGTH) {
-            item {
-                Text(
-                    text = "No matching localities found — try a neighborhood name or 6-digit pincode.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = SmartSaverColors.SlateMuted,
-                    modifier = Modifier.padding(horizontal = 4.dp),
-                )
-            }
-        }
-
-        item {
-            Text(
-                "Quick-select Indian localities",
-                style = MaterialTheme.typography.titleMedium,
-            )
-        }
-
-        items(state.presets, key = { it.addressId }) { preset ->
-            val isSelected = preset.addressId == state.selectedPin.addressId
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable {
-                        viewModel.selectPin(preset)
-                        onPinConfirmed()
-                    },
-                color = if (isSelected) SmartSaverColors.SavingsBg else SmartSaverColors.SurfaceWhite,
-                shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(
-                    width = if (isSelected) 1.5.dp else 1.dp,
-                    color = if (isSelected) SmartSaverColors.EmeraldPrimary else SmartSaverColors.BorderLight,
-                ),
-            ) {
-                Row(
-                    modifier = Modifier.padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(38.dp)
-                            .background(
-                                if (isSelected) SmartSaverColors.EmeraldPrimary else Color(0xFFF1F5F9),
-                                CircleShape,
-                            ),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = if (isSelected) Icons.Rounded.CheckCircle else Icons.Rounded.LocationOn,
-                            contentDescription = null,
-                            tint = if (isSelected) Color.White else SmartSaverColors.SlateMuted,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .background(
+                                    color = if (isSelected) {
+                                        scheme.primary
+                                    } else {
+                                        if (colors.isDark) scheme.surfaceContainerHigh else colors.nestedSurface
+                                    },
+                                    shape = CircleShape,
+                                ),
+                            contentAlignment = Alignment.Center,
                         ) {
-                            Text(preset.label, style = MaterialTheme.typography.titleMedium)
-                            Surface(
-                                color = Color(0xFFE2E8F0),
-                                shape = RoundedCornerShape(6.dp),
+                            Icon(
+                                imageVector = if (isSelected) Icons.Rounded.Check else Icons.Rounded.LocationOn,
+                                contentDescription = null,
+                                tint = if (isSelected) scheme.onPrimary else scheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 Text(
-                                    preset.pincode,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = SmartSaverColors.SlateInk,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    text = preset.label,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = scheme.onSurface,
                                 )
+                                Surface(
+                                    color = if (isSelected) {
+                                        colors.cardSurface
+                                    } else {
+                                        if (colors.isDark) scheme.surfaceContainerHigh else colors.nestedSurface
+                                    },
+                                    border = if (isSelected) BorderStroke(1.dp, scheme.outlineVariant) else null,
+                                    shape = RoundedCornerShape(6.dp),
+                                ) {
+                                    Text(
+                                        text = preset.pincode,
+                                        style = BotanicalMonoStyle,
+                                        color = scheme.onSurface,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                    )
+                                }
                             }
+                            Text(
+                                text = preset.formattedAddress,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = scheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(preset.formattedAddress, style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }
-        }
 
-        item {
-            Spacer(modifier = Modifier.height(4.dp))
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                StoreCatalog.activeM1Platforms.forEach { platformId ->
-                    val eta = state.storeContexts[platformId]?.etaMinutes
-                        ?: StoreCatalog.metadata(platformId).defaultEtaMinutes
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        StoreChip(platformId = platformId, compact = true)
-                        EtaPill(etaMinutes = eta)
+            // Active Store ETAs strip
+            item {
+                Spacer(modifier = Modifier.height(4.dp))
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    StoreCatalog.activeM1Platforms.forEach { platformId ->
+                        val eta = state.storeContexts[platformId]?.etaMinutes
+                            ?: StoreCatalog.metadata(platformId).defaultEtaMinutes
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            StoreChip(platformId = platformId, compact = true)
+                            EtaPill(etaMinutes = eta)
+                        }
                     }
                 }
             }
@@ -387,10 +479,12 @@ fun PinPickerScreen(
 
 @Composable
 private fun SelectedPinBanner(pin: DeliveryPin) {
+    val colors = SmartSaverTheme.colors
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        color = SmartSaverColors.EmeraldPrimary,
-        shape = RoundedCornerShape(16.dp),
+        color = colors.pinHeroSurface,
+        shape = RoundedCornerShape(20.dp),
+        shadowElevation = if (colors.isDark) 0.dp else 1.dp,
     ) {
         Row(
             modifier = Modifier.padding(16.dp),
@@ -400,26 +494,30 @@ private fun SelectedPinBanner(pin: DeliveryPin) {
             Box(
                 modifier = Modifier
                     .size(40.dp)
-                    .background(Color.White.copy(alpha = 0.18f), RoundedCornerShape(12.dp)),
+                    .background(colors.pinHeroIconBg, RoundedCornerShape(12.dp)),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    Icons.Rounded.MyLocation,
+                    imageVector = Icons.Rounded.MyLocation,
                     contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.size(22.dp),
+                    tint = colors.pinHeroContent,
+                    modifier = Modifier.size(20.dp),
                 )
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = "Delivering to ${pin.label} (${pin.pincode})",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = Color.White,
+                    style = MaterialTheme.typography.titleMedium.tabularNums(),
+                    color = colors.pinHeroContent,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     text = pin.formattedAddress,
                     style = MaterialTheme.typography.bodySmall,
-                    color = Color.White.copy(alpha = 0.88f),
+                    color = colors.pinHeroContent.copy(alpha = 0.9f),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
@@ -429,59 +527,63 @@ private fun SelectedPinBanner(pin: DeliveryPin) {
 @Composable
 private fun OpenFreeMapPreviewCard(
     pin: DeliveryPin,
-    storeContexts: Map<com.smartsaver.core.model.PlatformId, com.smartsaver.core.connectors.StoreContext>,
+    storeContexts: Map<PlatformId, StoreContext>,
 ) {
+    val scheme = MaterialTheme.colorScheme
+    val colors = SmartSaverTheme.colors
+
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        color = SmartSaverColors.SurfaceWhite,
-        shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(1.dp, SmartSaverColors.BorderLight),
+        color = colors.cardSurface,
+        shape = RoundedCornerShape(20.dp),
+        border = BorderStroke(1.dp, scheme.outlineVariant),
+        shadowElevation = if (colors.isDark) 0.dp else 1.dp,
     ) {
         Column {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(148.dp)
-                    .clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
-                    .background(Color(0xFFE6F4EA)),
+                    .height(144.dp)
+                    .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
+                    .background(colors.mapBackground),
             ) {
+                val pinDotColor = scheme.primary
+                val pinCenterColor = if (colors.isDark) scheme.onPrimary else colors.cardSurface
                 Canvas(modifier = Modifier.fillMaxSize()) {
-                    val gridColor = Color(0xFFCDE7D5)
-                    val roadColor = Color.White
-                    for (i in 1..5) {
-                        val y = size.height * i / 6f
-                        drawLine(gridColor, Offset(0f, y), Offset(size.width, y), strokeWidth = 2f)
+                    for (i in 1..3) {
+                        val y = size.height * i / 4f
+                        drawLine(colors.mapGrid, Offset(0f, y), Offset(size.width, y), strokeWidth = 2f)
                     }
-                    for (i in 1..7) {
-                        val x = size.width * i / 8f
-                        drawLine(gridColor, Offset(x, 0f), Offset(x, size.height), strokeWidth = 2f)
+                    for (i in 1..4) {
+                        val x = size.width * i / 5f
+                        drawLine(colors.mapGrid, Offset(x, 0f), Offset(x, size.height), strokeWidth = 2f)
                     }
                     drawLine(
-                        color = roadColor,
+                        color = colors.mapRoad,
                         start = Offset(0f, size.height * 0.72f),
                         end = Offset(size.width, size.height * 0.25f),
                         strokeWidth = 14f,
                         cap = StrokeCap.Round,
                     )
                     drawLine(
-                        color = roadColor,
-                        start = Offset(size.width * 0.22f, 0f),
+                        color = colors.mapRoad,
+                        start = Offset(size.width * 0.23f, 0f),
                         end = Offset(size.width * 0.65f, size.height),
                         strokeWidth = 10f,
                         cap = StrokeCap.Round,
                     )
                     drawCircle(
-                        color = Color(0xFF0B875B).copy(alpha = 0.16f),
-                        radius = 48f,
+                        color = pinDotColor.copy(alpha = if (colors.isDark) 0.22f else 0.18f),
+                        radius = 44f,
                         center = center,
                     )
                     drawCircle(
-                        color = Color(0xFF0B875B),
+                        color = pinDotColor,
                         radius = 16f,
                         center = center,
                     )
                     drawCircle(
-                        color = Color.White,
+                        color = pinCenterColor,
                         radius = 6f,
                         center = center,
                     )
@@ -491,13 +593,14 @@ private fun OpenFreeMapPreviewCard(
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .padding(10.dp),
-                    color = SmartSaverColors.SurfaceWhite.copy(alpha = 0.94f),
-                    shape = RoundedCornerShape(8.dp),
+                    color = colors.cardSurface,
+                    border = BorderStroke(1.dp, scheme.outlineVariant),
+                    shape = RoundedCornerShape(6.dp),
                 ) {
                     Text(
                         text = "OpenFreeMap preview",
                         style = MaterialTheme.typography.labelSmall,
-                        color = SmartSaverColors.SlateInk,
+                        color = scheme.onSurface,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                     )
                 }
@@ -506,14 +609,14 @@ private fun OpenFreeMapPreviewCard(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .padding(10.dp),
-                    color = SmartSaverColors.SlateInk.copy(alpha = 0.82f),
-                    shape = RoundedCornerShape(8.dp),
+                    color = colors.mapCoordBg,
+                    shape = RoundedCornerShape(6.dp),
                 ) {
                     val coords = String.format(Locale.US, "%.4f, %.4f", pin.lat, pin.lng)
                     Text(
                         text = coords,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White,
+                        style = BotanicalMonoStyle,
+                        color = colors.mapCoordText,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                     )
                 }
@@ -522,20 +625,19 @@ private fun OpenFreeMapPreviewCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
                     text = "${storeContexts.size.coerceAtLeast(4)} dark stores active nearby",
                     style = MaterialTheme.typography.bodySmall,
-                    color = SmartSaverColors.SlateMuted,
-                    fontWeight = FontWeight.Medium,
+                    color = scheme.onSurfaceVariant,
                 )
                 Text(
                     text = pin.city,
                     style = MaterialTheme.typography.labelMedium,
-                    color = SmartSaverColors.EmeraldPrimary,
+                    color = scheme.primary,
                 )
             }
         }
