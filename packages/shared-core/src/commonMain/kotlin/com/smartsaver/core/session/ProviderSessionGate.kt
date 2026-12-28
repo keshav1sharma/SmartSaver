@@ -124,13 +124,17 @@ class ProviderSessionGate(
             }
             mutex.withLock {
                 warmedStores.add(platformId)
-                inFlightWarms.remove(platformId, deferred)
+                if (inFlightWarms[platformId] === deferred) {
+                    inFlightWarms.remove(platformId)
+                }
             }
             deferred.complete(Unit)
         } catch (t: Throwable) {
             withContext(NonCancellable) {
                 mutex.withLock {
-                    inFlightWarms.remove(platformId, deferred)
+                    if (inFlightWarms[platformId] === deferred) {
+                        inFlightWarms.remove(platformId)
+                    }
                 }
                 deferred.completeExceptionally(t)
             }

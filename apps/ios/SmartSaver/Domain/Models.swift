@@ -204,6 +204,24 @@ struct LocalityPin: Identifiable, Hashable {
     let area: String
     let pincode: String
     let etaOffsets: [StoreID: Int]
+    let lat: Double
+    let lng: Double
+
+    init(
+        city: String,
+        area: String,
+        pincode: String,
+        etaOffsets: [StoreID: Int],
+        lat: Double = 12.9784,
+        lng: Double = 77.6408
+    ) {
+        self.city = city
+        self.area = area
+        self.pincode = pincode
+        self.etaOffsets = etaOffsets
+        self.lat = lat
+        self.lng = lng
+    }
 
     var label: String { "\(area), \(city)" }
 

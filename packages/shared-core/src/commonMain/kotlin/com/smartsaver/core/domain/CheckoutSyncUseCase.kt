@@ -28,14 +28,24 @@ class SqlDelightShadowCartLedgerStore(
 ) : ShadowCartLedgerStore {
 
     override fun save(ledger: ShadowCartLedger) {
-        database.smartSaverQueries.upsertShadowCartLedger(
-            basket_id = ledger.basketId,
-            platform_id = ledger.platformId.wireName,
-            pre_existing_cart_policy = ledger.preExistingCartPolicy.wireName(),
-            pre_existing_items_snapshot = ledger.preExistingItemsSnapshot,
-            mirrored_mutations = ledger.mirroredMutations,
-            state = ledger.state.wireName(),
-        )
+        database.smartSaverQueries.transaction {
+            if (database.smartSaverQueries.selectBasket(ledger.basketId).executeAsOneOrNull() == null) {
+                database.smartSaverQueries.upsertBasket(
+                    basket_id = ledger.basketId,
+                    source_platform = ledger.platformId.wireName,
+                    source_cart_hash = null,
+                    prior_assignment_snapshot_json = null,
+                )
+            }
+            database.smartSaverQueries.upsertShadowCartLedger(
+                basket_id = ledger.basketId,
+                platform_id = ledger.platformId.wireName,
+                pre_existing_cart_policy = ledger.preExistingCartPolicy.wireName(),
+                pre_existing_items_snapshot = ledger.preExistingItemsSnapshot,
+                mirrored_mutations = ledger.mirroredMutations,
+                state = ledger.state.wireName(),
+            )
+        }
     }
 
     override fun get(basketId: String, platformId: PlatformId): ShadowCartLedger? {

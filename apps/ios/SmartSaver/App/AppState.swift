@@ -23,6 +23,8 @@ final class AppState {
     var clusters: [ProductCluster] = []
     var isSearching: Bool = false
     var usingLiveBackend: Bool = false
+    var liveStoresMode: Bool = false
+    var liveStoreErrors: [StoreID: String] = [:]
 
     var basket: [BasketItem] = []
     var activePin: LocalityPin = ProviderConfigData.localities[0]
@@ -31,14 +33,19 @@ final class AppState {
         uniqueKeysWithValues: StoreID.allCases.map { ($0, StoreAccountState(store: $0)) }
     )
 
+    var backendBaseURL: String
     var backendState: BackendConnectionState = .checking
     var remoteConfigCount: Int = 0
     var activeCheckoutStore: StoreID?
     var toastMessage: String?
 
-    private let api = SmartSaverAPIClient()
+    private let api: SmartSaverAPIClient
+    let sharedCore = SharedCoreLiveService()
 
     init() {
+        let initialURL = sharedCore.backendBaseURL
+        self.backendBaseURL = initialURL
+        self.api = SmartSaverAPIClient(baseURL: URL(string: initialURL) ?? URL(string: "http://127.0.0.1:8000")!)
         clusters = SearchClusterEngine.offlineClusters(for: "", pin: activePin)
     }
 
@@ -91,9 +98,49 @@ final class AppState {
         }
     }
 
+    func toggleLiveStoresMode() {
+        liveStoresMode.toggle()
+        liveStoreErrors = [:]
+        if liveStoresMode {
+            showToast("Live Stores enabled — calling real store connectors on-device")
+            Task {
+                await sharedCore.refreshServiceability(pin: activePin)
+                if !activeQuery.isEmpty {
+                    await performSearch(query: activeQuery)
+                }
+            }
+        } else {
+            showToast("Demo Data mode active")
+            clusters = SearchClusterEngine.offlineClusters(for: activeQuery, pin: activePin)
+            usingLiveBackend = false
+        }
+    }
+
+    func updateBackendBaseURL(_ raw: String) async {
+        let normalized = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        guard normalized.hasPrefix("http://") || normalized.hasPrefix("https://") else {
+            showToast("Enter a valid http:// or https:// URL")
+            return
+        }
+        backendBaseURL = normalized
+        sharedCore.updateBackendBaseURL(normalized)
+        await api.updateBaseURL(normalized)
+        await refreshBackendStatus()
+    }
+
     func selectPin(_ pin: LocalityPin) {
         activePin = pin
-        clusters = SearchClusterEngine.offlineClusters(for: activeQuery, pin: activePin)
+        if liveStoresMode {
+            Task {
+                await sharedCore.refreshServiceability(pin: pin)
+                if !activeQuery.isEmpty {
+                    await performSearch(query: activeQuery)
+                }
+            }
+        } else {
+            clusters = SearchClusterEngine.offlineClusters(for: activeQuery, pin: activePin)
+        }
         basket = basket.map { item in
             let updatedOffers = item.cluster.offers.map { offer in
                 let baseETA = CatalogData.catalog
@@ -151,7 +198,14 @@ final class AppState {
     }
 
     func toggleConnection(for store: StoreID) {
+        let wasConnected = accounts[store]?.isConnected ?? false
         accounts[store, default: StoreAccountState(store: store)].isConnected.toggle()
+        if wasConnected {
+            let origins = (configs[store] ?? ProviderConfigData.config(for: store)).allowedOrigins
+            Task {
+                await sharedCore.signOut(store: store, allowedOrigins: origins)
+            }
+        }
     }
 
     func toggleMembership(for store: StoreID) {
@@ -170,6 +224,19 @@ final class AppState {
 
     func refreshBackendStatus() async {
         backendState = .checking
+        if let synced = await sharedCore.refreshRemoteConfigs() {
+            if synced.backendOnline {
+                backendState = .online(dbStatus: synced.dbStatus)
+                remoteConfigCount = synced.fetchedCount
+                for cfg in synced.configs {
+                    if let store = StoreID(rawValue: cfg.platformID) {
+                        configs[store] = cfg
+                    }
+                }
+                return
+            }
+        }
+
         do {
             let health = try await api.fetchHealth()
             backendState = .online(dbStatus: health.db)
@@ -191,7 +258,18 @@ final class AppState {
         activeQuery = trimmed
         searchQuery = trimmed
         isSearching = true
+        liveStoreErrors = [:]
         defer { isSearching = false }
+
+        if liveStoresMode && !trimmed.isEmpty {
+            let outcome = await sharedCore.searchLive(query: trimmed, pin: activePin)
+            if outcome.usedSharedCore {
+                clusters = outcome.clusters
+                liveStoreErrors = outcome.storeErrors
+                usingLiveBackend = outcome.matchFreshness != .offlineFallback
+                return
+            }
+        }
 
         if !trimmed.isEmpty {
             do {
@@ -208,6 +286,14 @@ final class AppState {
 
         clusters = SearchClusterEngine.offlineClusters(for: trimmed, pin: activePin)
         usingLiveBackend = false
+    }
+
+    func syncLiveCheckoutHandoff(for store: StoreID) async -> LiveCheckoutHandoff? {
+        guard liveStoresMode,
+              let quote = rankedQuotes.first(where: { $0.store == store }) else {
+            return nil
+        }
+        return await sharedCore.syncCheckoutHandoff(store: store, quote: quote, pin: activePin)
     }
 
     func handleDeepLink(_ url: URL) {

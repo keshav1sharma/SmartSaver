@@ -2,6 +2,7 @@ import SwiftUI
 
 struct AccountsView: View {
     @Environment(AppState.self) private var appState
+    @State private var draftBackendURL: String = ""
 
     var body: some View {
         NavigationStack {
@@ -23,6 +24,11 @@ struct AccountsView: View {
             }
             .background(AppTheme.groupedBackground)
             .navigationTitle("Accounts")
+            .onAppear {
+                if draftBackendURL.isEmpty {
+                    draftBackendURL = appState.backendBaseURL
+                }
+            }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
@@ -69,10 +75,30 @@ struct AccountsView: View {
                 }
             }
 
+            HStack(spacing: 8) {
+                TextField("http://127.0.0.1:8000", text: $draftBackendURL)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .keyboardType(.URL)
+                    .font(.caption)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                    .background(AppTheme.groupedBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+                Button("Save") {
+                    Task { await appState.updateBackendBaseURL(draftBackendURL) }
+                }
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(AppTheme.emerald, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
+
             HStack(spacing: 16) {
-                metricColumn(title: "Endpoint", value: "127.0.0.1:8000")
+                metricColumn(title: "Engine", value: appState.sharedCore.isSharedCoreLinked ? "KMP Live" : "Swift")
                 metricColumn(title: "Configs", value: appState.remoteConfigCount > 0 ? "\(appState.remoteConfigCount) remote" : "\(appState.configs.count) bundled")
-                metricColumn(title: "Mode", value: appState.usingLiveBackend ? "Live" : "Local")
+                metricColumn(title: "Mode", value: appState.liveStoresMode ? "Live Stores" : "Demo")
             }
         }
         .padding(14)

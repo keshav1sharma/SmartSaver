@@ -5,7 +5,7 @@ enum ProviderConfigData {
         .blinkit: LocalProviderConfig(
             schemaVersion: 1,
             platformID: "blinkit",
-            publishSeq: 1,
+            publishSeq: 2,
             enabled: true,
             allowedOrigins: ["https://blinkit.com"],
             capabilities: StoreCapabilities(
@@ -104,7 +104,7 @@ enum ProviderConfigData {
         .bbnow: LocalProviderConfig(
             schemaVersion: 1,
             platformID: "bbnow",
-            publishSeq: 1,
+            publishSeq: 2,
             enabled: true,
             allowedOrigins: ["https://www.bigbasket.com"],
             capabilities: StoreCapabilities(
@@ -144,31 +144,41 @@ enum ProviderConfigData {
             city: "Bengaluru",
             area: "Indiranagar",
             pincode: "560038",
-            etaOffsets: [.blinkit: 0, .zepto: 0, .instamart: 0, .bbnow: 0]
+            etaOffsets: [.blinkit: 0, .zepto: 0, .instamart: 0, .bbnow: 0],
+            lat: 12.9784,
+            lng: 77.6408
         ),
         LocalityPin(
             city: "Bengaluru",
             area: "Koramangala",
             pincode: "560034",
-            etaOffsets: [.blinkit: 1, .zepto: -1, .instamart: 1, .bbnow: 2]
+            etaOffsets: [.blinkit: 1, .zepto: -1, .instamart: 1, .bbnow: 2],
+            lat: 12.9352,
+            lng: 77.6245
         ),
         LocalityPin(
             city: "Mumbai",
             area: "Bandra West",
             pincode: "400050",
-            etaOffsets: [.blinkit: 2, .zepto: 0, .instamart: 2, .bbnow: 3]
+            etaOffsets: [.blinkit: 2, .zepto: 0, .instamart: 2, .bbnow: 3],
+            lat: 19.0596,
+            lng: 72.8295
         ),
         LocalityPin(
             city: "Delhi",
             area: "Saket",
             pincode: "110017",
-            etaOffsets: [.blinkit: -1, .zepto: 2, .instamart: 1, .bbnow: 4]
+            etaOffsets: [.blinkit: -1, .zepto: 2, .instamart: 1, .bbnow: 4],
+            lat: 28.5245,
+            lng: 77.2066
         ),
         LocalityPin(
             city: "Gurugram",
             area: "DLF Phase 4",
             pincode: "122009",
-            etaOffsets: [.blinkit: -2, .zepto: 1, .instamart: 2, .bbnow: 3]
+            etaOffsets: [.blinkit: -2, .zepto: 1, .instamart: 2, .bbnow: 3],
+            lat: 28.4679,
+            lng: 77.0825
         )
     ]
 }

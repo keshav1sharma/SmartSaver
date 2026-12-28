@@ -76,7 +76,7 @@ struct MatchClusterResponseDTO: Decodable {
 }
 
 actor SmartSaverAPIClient {
-    private let baseURL: URL
+    private var baseURL: URL
     private let session: URLSession
 
     init(baseURL: URL = URL(string: "http://127.0.0.1:8000")!) {
@@ -85,6 +85,17 @@ actor SmartSaverAPIClient {
         config.timeoutIntervalForRequest = 3.0
         config.timeoutIntervalForResource = 4.0
         self.session = URLSession(configuration: config)
+    }
+
+    func updateBaseURL(_ raw: String) {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        if let url = URL(string: trimmed), url.scheme == "http" || url.scheme == "https" {
+            baseURL = url
+        }
+    }
+
+    func currentBaseURLString() -> String {
+        baseURL.absoluteString
     }
 
     func fetchHealth() async throws -> HealthResponse {

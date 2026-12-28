@@ -89,14 +89,15 @@ class IosHiddenWebViewWarmer : HiddenWebViewWarmer {
         }
         val created = WKWebView(frame = CGRectMake(0.0, 0.0, 0.0, 0.0), configuration = config)
         return mutex.withLock {
-            webViews.putIfAbsent(platformId, created) ?: created
+            webViews[platformId] ?: created.also { webViews[platformId] = it }
         }
     }
 
     private suspend fun loadOrCompileRuleList(): WKContentRuleList? {
         compiledRuleList?.let { return it }
+        val store = WKContentRuleListStore.defaultStore() ?: return null
         return suspendCancellableCoroutine { cont ->
-            WKContentRuleListStore.defaultStore().compileContentRuleListForIdentifier(
+            store.compileContentRuleListForIdentifier(
                 identifier = RULE_LIST_ID,
                 encodedContentRuleList = BLOCK_RULES_JSON,
             ) { list, _ ->

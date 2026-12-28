@@ -35,18 +35,26 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.smartsaver.android.data.BackendSyncUiState
 import com.smartsaver.android.data.StoreCatalog
 import com.smartsaver.android.ui.components.StatusPill
 import com.smartsaver.android.ui.components.StoreChip
@@ -57,6 +65,9 @@ import com.smartsaver.core.model.PlatformId
 @Composable
 fun AccountsScreen(
     viewModel: AccountsViewModel,
+    backendState: BackendSyncUiState? = null,
+    onSaveBackendUrl: (String) -> Unit = {},
+    onRefreshBackend: () -> Unit = {},
     onPreferencesChanged: () -> Unit = {},
 ) {
     val state by viewModel.uiState.collectAsState()
@@ -74,6 +85,16 @@ fun AccountsScreen(
                 Text(
                     "Connect optional accounts for membership pricing and live cart sync.",
                     style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        }
+
+        if (backendState != null) {
+            item {
+                BackendServerCard(
+                    backendState = backendState,
+                    onSaveUrl = onSaveBackendUrl,
+                    onSync = onRefreshBackend,
                 )
             }
         }
@@ -202,6 +223,108 @@ fun AccountsScreen(
                     Text("I've signed in")
                 }
                 Spacer(modifier = Modifier.height(12.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun BackendServerCard(
+    backendState: BackendSyncUiState,
+    onSaveUrl: (String) -> Unit,
+    onSync: () -> Unit,
+) {
+    var draftUrl by remember { mutableStateOf(backendState.baseUrl) }
+    LaunchedEffect(backendState.baseUrl) {
+        draftUrl = backendState.baseUrl
+    }
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = SmartSaverColors.SurfaceWhite,
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, SmartSaverColors.BorderLight),
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Match & Config Server", style = MaterialTheme.typography.titleMedium)
+                StatusPill(
+                    text = when {
+                        backendState.isSyncing -> "Syncing..."
+                        backendState.isOnline -> "Online"
+                        else -> "Offline"
+                    },
+                    containerColor = when {
+                        backendState.isOnline -> SmartSaverColors.SavingsBg
+                        else -> SmartSaverColors.AmberBg
+                    },
+                    contentColor = when {
+                        backendState.isOnline -> SmartSaverColors.SavingsGreen
+                        else -> SmartSaverColors.AmberText
+                    },
+                )
+            }
+
+            Text(
+                text = backendState.statusSummary,
+                style = MaterialTheme.typography.bodySmall,
+                color = SmartSaverColors.SlateMuted,
+            )
+
+            OutlinedTextField(
+                value = draftUrl,
+                onValueChange = { draftUrl = it },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                label = { Text("Backend URL") },
+                placeholder = { Text("http://127.0.0.1:8000") },
+                shape = RoundedCornerShape(12.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = SmartSaverColors.CanvasWarm,
+                    unfocusedContainerColor = SmartSaverColors.CanvasWarm,
+                    focusedBorderColor = SmartSaverColors.EmeraldPrimary,
+                    unfocusedBorderColor = SmartSaverColors.BorderLight,
+                ),
+            )
+
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                SuggestionChip(
+                    onClick = { draftUrl = "http://127.0.0.1:8000" },
+                    label = { Text("USB (127.0.0.1)", style = MaterialTheme.typography.labelSmall) },
+                )
+                SuggestionChip(
+                    onClick = { draftUrl = "http://10.0.2.2:8000" },
+                    label = { Text("Emulator (10.0.2.2)", style = MaterialTheme.typography.labelSmall) },
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Button(
+                    onClick = { onSaveUrl(draftUrl) },
+                    enabled = !backendState.isSyncing,
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = SmartSaverColors.EmeraldPrimary),
+                ) {
+                    Text("Save & Sync")
+                }
+                OutlinedButton(
+                    onClick = onSync,
+                    enabled = !backendState.isSyncing,
+                    shape = RoundedCornerShape(10.dp),
+                ) {
+                    Text("Test")
+                }
             }
         }
     }
