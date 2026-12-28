@@ -24,6 +24,8 @@ data class SearchUiState(
     val pendingStores: Set<PlatformId> = emptySet(),
     val completedStores: Set<PlatformId> = emptySet(),
     val storeErrors: Map<PlatformId, String> = emptyMap(),
+    val rawCards: List<UnifiedProductCard> = emptyList(),
+    val filters: SearchFilterState = SearchFilterState(),
     val cards: List<UnifiedProductCard> = emptyList(),
     val cardIds: List<String> = emptyList(),
     val matchFreshness: MatchFreshness = MatchFreshness.UNMERGED_LOCAL,
@@ -61,6 +63,51 @@ class SearchViewModel(
         submitSearch(chip)
     }
 
+    fun toggleProviderFilter(platformId: PlatformId) {
+        _uiState.update { state ->
+            val nextProviders = if (platformId in state.filters.selectedProviders) {
+                state.filters.selectedProviders - platformId
+            } else {
+                state.filters.selectedProviders + platformId
+            }
+            state.withFilters(state.filters.copy(selectedProviders = nextProviders))
+        }
+    }
+
+    fun togglePriceBracket(bracket: PriceBracket) {
+        _uiState.update { state ->
+            val nextBrackets = if (bracket in state.filters.selectedPriceBrackets) {
+                state.filters.selectedPriceBrackets - bracket
+            } else {
+                state.filters.selectedPriceBrackets + bracket
+            }
+            state.withFilters(state.filters.copy(selectedPriceBrackets = nextBrackets))
+        }
+    }
+
+    fun setSortOption(option: SearchSortOption) {
+        _uiState.update { state ->
+            state.withFilters(state.filters.copy(sortOption = option))
+        }
+    }
+
+    fun applyFilters(filters: SearchFilterState) {
+        _uiState.update { state -> state.withFilters(filters) }
+    }
+
+    fun resetFilters() {
+        _uiState.update { state -> state.withFilters(SearchFilterState()) }
+    }
+
+    private fun SearchUiState.withFilters(nextFilters: SearchFilterState): SearchUiState {
+        val visibleCards = applySearchFiltersAndSort(rawCards, nextFilters)
+        return copy(
+            filters = nextFilters,
+            cards = visibleCards,
+            cardIds = buildUniqueCardIds(visibleCards),
+        )
+    }
+
     fun submitSearch(rawQuery: String = _uiState.value.query) {
         val query = rawQuery.trim()
         activeSearchJob?.cancel()
@@ -72,6 +119,7 @@ class SearchViewModel(
                     hasSearched = true,
                     storeErrors = emptyMap(),
                     completedStores = emptySet(),
+                    rawCards = emptyList(),
                     cards = emptyList(),
                     cardIds = emptyList(),
                 )
@@ -97,15 +145,16 @@ class SearchViewModel(
                 }
 
                 val rankedCards = rankAndDedupeCards(searchState.clusters, query)
-                val cardIds = buildUniqueCardIds(rankedCards)
-                _uiState.update {
-                    it.copy(
+                _uiState.update { state ->
+                    val visibleCards = applySearchFiltersAndSort(rankedCards, state.filters)
+                    state.copy(
                         isLoading = false,
                         pendingStores = emptySet(),
                         completedStores = searchState.completedStores,
                         storeErrors = searchState.storeErrors,
-                        cards = rankedCards,
-                        cardIds = cardIds,
+                        rawCards = rankedCards,
+                        cards = visibleCards,
+                        cardIds = buildUniqueCardIds(visibleCards),
                         matchFreshness = searchState.matchFreshness,
                     )
                 }

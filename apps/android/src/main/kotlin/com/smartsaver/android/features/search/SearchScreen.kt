@@ -23,11 +23,14 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Sort
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ExpandMore
@@ -36,18 +39,30 @@ import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Savings
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -80,7 +95,7 @@ import com.smartsaver.core.domain.MatchFreshness
 import com.smartsaver.core.domain.UnifiedProductCard
 import com.smartsaver.core.model.PlatformId
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun SearchScreen(
     viewModel: SearchViewModel,
@@ -95,6 +110,14 @@ fun SearchScreen(
     val focusManager = LocalFocusManager.current
     val scheme = MaterialTheme.colorScheme
     val colors = SmartSaverTheme.colors
+    var showFiltersSheet by remember { mutableStateOf(false) }
+    var showSortMenu by remember { mutableStateOf(false) }
+
+    val availableProviders = remember(state.rawCards) {
+        (StoreCatalog.activeM1Platforms + state.rawCards.flatMap { card ->
+            card.offers.map { it.offer.platformId }
+        }).distinct()
+    }
 
     Column(
         modifier = Modifier
@@ -355,7 +378,7 @@ fun SearchScreen(
                                     }
                                 }
                             }
-                            if (!state.isLoading && state.cards.isNotEmpty()) {
+                            if (!state.isLoading && state.rawCards.isNotEmpty()) {
                                 val freshnessLabel = when (state.matchFreshness) {
                                     MatchFreshness.CANONICAL -> "Matched"
                                     MatchFreshness.PROVISIONAL -> "Provisional"
@@ -369,7 +392,7 @@ fun SearchScreen(
                             }
                         }
 
-                        if (!state.isLoading && state.storeErrors.isNotEmpty() && state.cards.isNotEmpty()) {
+                        if (!state.isLoading && state.storeErrors.isNotEmpty() && state.rawCards.isNotEmpty()) {
                             val okCount = StoreCatalog.activeM1Platforms.size - state.storeErrors.size
                             val summary = if (state.storeErrors.size == 1) {
                                 val (platform, msg) = state.storeErrors.entries.first()
@@ -425,6 +448,219 @@ fun SearchScreen(
                 }
             }
 
+            // Filter & Sort Bar
+            if (!state.isLoading && (state.rawCards.isNotEmpty() || !state.filters.isDefault)) {
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            // Filters Sheet Button
+                            val hasFilters = state.filters.hasFilters
+                            Surface(
+                                modifier = Modifier.clickable { showFiltersSheet = true },
+                                color = if (hasFilters) colors.savingsBg else colors.cardSurface,
+                                shape = RoundedCornerShape(999.dp),
+                                border = BorderStroke(
+                                    width = 1.dp,
+                                    color = if (hasFilters) scheme.primary else scheme.outlineVariant,
+                                ),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Tune,
+                                        contentDescription = null,
+                                        tint = if (hasFilters) scheme.primary else scheme.onSurface,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Text(
+                                        text = "Filters",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (hasFilters) colors.savingsText else scheme.onSurface,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                    )
+                                    if (state.filters.activeFilterCount > 0) {
+                                        Surface(
+                                            color = scheme.primary,
+                                            shape = CircleShape,
+                                        ) {
+                                            Text(
+                                                text = state.filters.activeFilterCount.toString(),
+                                                style = MaterialTheme.typography.labelSmall.tabularNums(),
+                                                color = scheme.onPrimary,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Sort Dropdown Pill
+                            Box {
+                                val isSorted = state.filters.sortOption != SearchSortOption.RELEVANCE
+                                Surface(
+                                    modifier = Modifier.clickable { showSortMenu = true },
+                                    color = if (isSorted) colors.savingsBg else colors.cardSurface,
+                                    shape = RoundedCornerShape(999.dp),
+                                    border = BorderStroke(
+                                        width = 1.dp,
+                                        color = if (isSorted) scheme.primary else scheme.outlineVariant,
+                                    ),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.Sort,
+                                            contentDescription = null,
+                                            tint = if (isSorted) scheme.primary else scheme.onSurface,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                        Text(
+                                            text = state.filters.sortOption.label,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = if (isSorted) colors.savingsText else scheme.onSurface,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                        )
+                                        Icon(
+                                            imageVector = Icons.Rounded.ExpandMore,
+                                            contentDescription = null,
+                                            tint = if (isSorted) scheme.primary else scheme.onSurfaceVariant,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    }
+                                }
+                                DropdownMenu(
+                                    expanded = showSortMenu,
+                                    onDismissRequest = { showSortMenu = false },
+                                    containerColor = colors.cardSurface,
+                                ) {
+                                    SearchSortOption.entries.forEach { option ->
+                                        val selected = state.filters.sortOption == option
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    text = option.label,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    color = if (selected) scheme.primary else scheme.onSurface,
+                                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                                )
+                                            },
+                                            trailingIcon = if (selected) {
+                                                {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Check,
+                                                        contentDescription = null,
+                                                        tint = scheme.primary,
+                                                        modifier = Modifier.size(18.dp),
+                                                    )
+                                                }
+                                            } else {
+                                                null
+                                            },
+                                            onClick = {
+                                                viewModel.setSortOption(option)
+                                                showSortMenu = false
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Quick Provider Chips
+                            availableProviders.forEach { platformId ->
+                                val selected = platformId in state.filters.selectedProviders
+                                Surface(
+                                    modifier = Modifier.clickable { viewModel.toggleProviderFilter(platformId) },
+                                    color = if (selected) colors.savingsBg else colors.cardSurface,
+                                    shape = RoundedCornerShape(999.dp),
+                                    border = BorderStroke(
+                                        width = 1.dp,
+                                        color = if (selected) scheme.primary else scheme.outlineVariant,
+                                    ),
+                                ) {
+                                    Text(
+                                        text = StoreCatalog.metadata(platformId).displayName,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (selected) colors.savingsText else scheme.onSurface,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                    )
+                                }
+                            }
+
+                            // Active Price Bracket Pills
+                            state.filters.selectedPriceBrackets.forEach { bracket ->
+                                Surface(
+                                    modifier = Modifier.clickable { viewModel.togglePriceBracket(bracket) },
+                                    color = colors.savingsBg,
+                                    shape = RoundedCornerShape(999.dp),
+                                    border = BorderStroke(1.dp, scheme.primary),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Text(
+                                            text = bracket.label,
+                                            style = MaterialTheme.typography.labelMedium.tabularNums(),
+                                            color = colors.savingsText,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                        )
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = "Remove ${bracket.label}",
+                                            tint = colors.savingsText,
+                                            modifier = Modifier.size(14.dp),
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (!state.filters.isDefault) {
+                                Text(
+                                    text = "Reset",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = scheme.primary,
+                                    modifier = Modifier
+                                        .clickable(onClick = viewModel::resetFilters)
+                                        .padding(horizontal = 6.dp, vertical = 7.dp),
+                                )
+                            }
+                        }
+
+                        if (state.rawCards.isNotEmpty()) {
+                            val countText = if (state.cards.size == state.rawCards.size) {
+                                "${state.cards.size} item${if (state.cards.size == 1) "" else "s"}"
+                            } else {
+                                "${state.cards.size} of ${state.rawCards.size} items"
+                            }
+                            Text(
+                                text = countText,
+                                style = MaterialTheme.typography.bodySmall.tabularNums(),
+                                color = scheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 2.dp),
+                            )
+                        }
+                    }
+                }
+            }
+
             if (!state.hasSearched) {
                 item {
                     EmptyStateCard(
@@ -466,7 +702,7 @@ fun SearchScreen(
                         }
                     }
                 }
-            } else if (!state.isLoading && state.cards.isEmpty()) {
+            } else if (!state.isLoading && state.rawCards.isEmpty()) {
                 item {
                     val errorDetails = state.storeErrors.entries
                         .joinToString("\n") { (platform, msg) ->
@@ -481,6 +717,30 @@ fun SearchScreen(
                             "Try searching for \"Amul\", \"Atta\", \"Oil\", or \"Eggs\"."
                         },
                     )
+                }
+            } else if (!state.isLoading && state.cards.isEmpty()) {
+                item {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        EmptyStateCard(
+                            icon = Icons.Rounded.Tune,
+                            title = "No items match your filters",
+                            subtitle = "Try clearing a provider or price bracket filter to see all ${state.rawCards.size} results.",
+                        )
+                        OutlinedButton(
+                            onClick = viewModel::resetFilters,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, scheme.primary),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = colors.chipSurface,
+                                contentColor = scheme.primary,
+                            ),
+                        ) {
+                            Text("Reset filters", style = MaterialTheme.typography.labelLarge)
+                        }
+                    }
                 }
             } else {
                 itemsIndexed(
@@ -504,6 +764,218 @@ fun SearchScreen(
                     )
                 }
             }
+        }
+    }
+
+    if (showFiltersSheet) {
+        SearchFiltersBottomSheet(
+            initialFilters = state.filters,
+            rawCards = state.rawCards,
+            availableProviders = availableProviders,
+            onDismiss = { showFiltersSheet = false },
+            onApply = { nextFilters ->
+                viewModel.applyFilters(nextFilters)
+                showFiltersSheet = false
+            },
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun SearchFiltersBottomSheet(
+    initialFilters: SearchFilterState,
+    rawCards: List<UnifiedProductCard>,
+    availableProviders: List<PlatformId>,
+    onDismiss: () -> Unit,
+    onApply: (SearchFilterState) -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val colors = SmartSaverTheme.colors
+    var draft by remember(initialFilters) { mutableStateOf(initialFilters) }
+    val previewCount = remember(rawCards, draft) {
+        applySearchFiltersAndSort(rawCards, draft).size
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = colors.cardSurface,
+        contentColor = scheme.onSurface,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Filters & Sort",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = scheme.onSurface,
+                )
+                TextButton(
+                    onClick = { draft = SearchFilterState() },
+                    enabled = !draft.isDefault,
+                ) {
+                    Text(
+                        text = "Reset",
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                }
+            }
+
+            // Sort by
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Sort by",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = scheme.onSurfaceVariant,
+                )
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    SearchSortOption.entries.forEach { option ->
+                        FilterOptionChip(
+                            label = option.label,
+                            selected = draft.sortOption == option,
+                            onClick = { draft = draft.copy(sortOption = option) },
+                        )
+                    }
+                }
+            }
+
+            HorizontalDivider(color = scheme.outlineVariant)
+
+            // Providers
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Providers",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = scheme.onSurfaceVariant,
+                )
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    availableProviders.forEach { platformId ->
+                        val selected = platformId in draft.selectedProviders
+                        FilterOptionChip(
+                            label = StoreCatalog.metadata(platformId).displayName,
+                            selected = selected,
+                            onClick = {
+                                val next = if (selected) {
+                                    draft.selectedProviders - platformId
+                                } else {
+                                    draft.selectedProviders + platformId
+                                }
+                                draft = draft.copy(selectedProviders = next)
+                            },
+                        )
+                    }
+                }
+            }
+
+            HorizontalDivider(color = scheme.outlineVariant)
+
+            // Price brackets
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Price bracket",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = scheme.onSurfaceVariant,
+                )
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    PriceBracket.entries.forEach { bracket ->
+                        val selected = bracket in draft.selectedPriceBrackets
+                        FilterOptionChip(
+                            label = bracket.label,
+                            selected = selected,
+                            onClick = {
+                                val next = if (selected) {
+                                    draft.selectedPriceBrackets - bracket
+                                } else {
+                                    draft.selectedPriceBrackets + bracket
+                                }
+                                draft = draft.copy(selectedPriceBrackets = next)
+                            },
+                        )
+                    }
+                }
+            }
+
+            Button(
+                onClick = { onApply(draft) },
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                contentPadding = PaddingValues(vertical = 13.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = scheme.primary,
+                    contentColor = scheme.onPrimary,
+                ),
+            ) {
+                val label = if (rawCards.isEmpty()) {
+                    "Apply"
+                } else {
+                    "Show $previewCount result${if (previewCount == 1) "" else "s"}"
+                }
+                Text(text = label, style = MaterialTheme.typography.labelLarge.tabularNums())
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+        }
+    }
+}
+
+@Composable
+private fun FilterOptionChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val colors = SmartSaverTheme.colors
+    Surface(
+        modifier = Modifier.clickable(onClick = onClick),
+        color = if (selected) colors.savingsBg else colors.chipSurface,
+        shape = RoundedCornerShape(999.dp),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (selected) scheme.primary else scheme.outlineVariant,
+        ),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            if (selected) {
+                Icon(
+                    imageVector = Icons.Rounded.Check,
+                    contentDescription = null,
+                    tint = scheme.primary,
+                    modifier = Modifier.size(14.dp),
+                )
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium.tabularNums(),
+                color = if (selected) colors.savingsText else scheme.onSurface,
+                maxLines = 1,
+                softWrap = false,
+            )
         }
     }
 }

@@ -24,6 +24,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.BrightnessAuto
+import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.Button
@@ -55,6 +58,7 @@ import com.smartsaver.android.data.BackendSyncUiState
 import com.smartsaver.android.data.StoreCatalog
 import com.smartsaver.android.ui.components.StatusPill
 import com.smartsaver.android.ui.components.StoreChip
+import com.smartsaver.android.ui.theme.AppThemeMode
 import com.smartsaver.android.ui.theme.BotanicalMonoStyle
 import com.smartsaver.android.ui.theme.SmartSaverTheme
 import com.smartsaver.core.model.PlatformId
@@ -63,6 +67,8 @@ import com.smartsaver.core.model.PlatformId
 @Composable
 fun AccountsScreen(
     viewModel: AccountsViewModel,
+    themeMode: AppThemeMode = AppThemeMode.SYSTEM,
+    onThemeModeChange: (AppThemeMode) -> Unit = {},
     backendState: BackendSyncUiState? = null,
     onSaveBackendUrl: (String) -> Unit = {},
     onRefreshBackend: () -> Unit = {},
@@ -111,6 +117,13 @@ fun AccountsScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            item {
+                AppearanceCard(
+                    themeMode = themeMode,
+                    onSelectThemeMode = onThemeModeChange,
+                )
+            }
+
             if (backendState != null) {
                 item {
                     BackendServerCard(
@@ -271,6 +284,92 @@ fun AccountsScreen(
                     Text("I've signed in", style = MaterialTheme.typography.labelLarge)
                 }
                 Spacer(modifier = Modifier.height(12.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppearanceCard(
+    themeMode: AppThemeMode,
+    onSelectThemeMode: (AppThemeMode) -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val colors = SmartSaverTheme.colors
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = colors.cardSurface,
+        shape = RoundedCornerShape(20.dp),
+        border = BorderStroke(1.dp, scheme.outlineVariant),
+        shadowElevation = if (colors.isDark) 0.dp else 1.dp,
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "Appearance",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = scheme.onSurface,
+                )
+                Text(
+                    text = "Choose how SmartSaver looks on this device.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.onSurfaceVariant,
+                )
+            }
+
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                color = colors.nestedSurface,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, scheme.outlineVariant),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    AppThemeMode.entries.forEach { mode ->
+                        val selected = themeMode == mode
+                        val icon = when (mode) {
+                            AppThemeMode.SYSTEM -> Icons.Rounded.BrightnessAuto
+                            AppThemeMode.LIGHT -> Icons.Rounded.LightMode
+                            AppThemeMode.DARK -> Icons.Rounded.DarkMode
+                        }
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable { onSelectThemeMode(mode) },
+                            color = if (selected) colors.savingsBg else androidx.compose.ui.graphics.Color.Transparent,
+                            shape = RoundedCornerShape(10.dp),
+                            border = if (selected) BorderStroke(1.dp, scheme.primary) else null,
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 9.dp),
+                                horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    imageVector = icon,
+                                    contentDescription = null,
+                                    tint = if (selected) scheme.primary else scheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Text(
+                                    text = mode.label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (selected) colors.savingsText else scheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
     }

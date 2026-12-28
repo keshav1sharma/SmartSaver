@@ -5,17 +5,16 @@ import android.os.Bundle
 import android.webkit.CookieManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.ShoppingBasket
-import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.ShoppingBasket
@@ -52,6 +51,7 @@ import com.smartsaver.android.features.basket.BasketViewModel
 import com.smartsaver.android.features.search.SearchScreen
 import com.smartsaver.android.features.search.SearchViewModel
 import com.smartsaver.android.share.ShareTitleParser
+import com.smartsaver.android.ui.theme.AppThemeMode
 import com.smartsaver.android.ui.theme.SmartSaverTheme
 import com.smartsaver.android.ui.theme.tabularNums
 import com.smartsaver.android.webview.CheckoutWebViewActivity
@@ -73,7 +73,6 @@ private enum class AppTab(
     SEARCH("Search", Icons.Rounded.Search, Icons.Outlined.Search),
     BASKET("Basket", Icons.Rounded.ShoppingBasket, Icons.Outlined.ShoppingBasket),
     ACCOUNTS("Accounts", Icons.Rounded.Person, Icons.Outlined.Person),
-    PIN("Pin", Icons.Rounded.LocationOn, Icons.Outlined.LocationOn),
 }
 
 class MainActivity : ComponentActivity() {
@@ -86,11 +85,21 @@ class MainActivity : ComponentActivity() {
         captureSharedQuery(intent)
         val container = (application as SmartSaverApp).container
         setContent {
-            SmartSaverTheme {
+            val themeMode by container.securePreferences
+                .observeThemeMode()
+                .collectAsState(initial = AppThemeMode.SYSTEM)
+            val scope = rememberCoroutineScope()
+            SmartSaverTheme(themeMode = themeMode) {
                 SmartSaverRoot(
                     container = container,
                     sharedQuery = incomingSharedQuery,
                     sharedQueryToken = incomingShareToken,
+                    themeMode = themeMode,
+                    onThemeModeChange = { nextMode ->
+                        scope.launch {
+                            runCatching { container.securePreferences.setThemeMode(nextMode) }
+                        }
+                    },
                 )
             }
         }
@@ -116,10 +125,13 @@ private fun SmartSaverRoot(
     container: AppContainer,
     sharedQuery: String?,
     sharedQueryToken: Long,
+    themeMode: AppThemeMode,
+    onThemeModeChange: (AppThemeMode) -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var activeTab by remember { mutableStateOf(AppTab.SEARCH) }
+    var showPinPicker by remember { mutableStateOf(false) }
     var demoModeRef by remember { mutableStateOf(BuildConfig.DEFAULT_DEMO_MODE) }
 
     val pinViewModel = remember {
@@ -213,9 +225,14 @@ private fun SmartSaverRoot(
 
     LaunchedEffect(sharedQueryToken) {
         if (sharedQueryToken > 0L && !sharedQuery.isNullOrBlank()) {
+            showPinPicker = false
             activeTab = AppTab.SEARCH
             searchViewModel.submitSearch(sharedQuery)
         }
+    }
+
+    BackHandler(enabled = showPinPicker) {
+        showPinPicker = false
     }
 
     fun buildDesiredItemsForQuote(quote: CartQuote): List<DesiredCartItem> {
@@ -347,94 +364,102 @@ private fun SmartSaverRoot(
     Scaffold(
         containerColor = scheme.background,
         bottomBar = {
-            Column {
-                HorizontalDivider(color = scheme.outlineVariant)
-                NavigationBar(
-                    containerColor = colors.navBarSurface,
-                    contentColor = scheme.onSurface,
-                ) {
-                    AppTab.entries.forEach { tab ->
-                        val isSelected = activeTab == tab
-                        val icon = if (isSelected) tab.selectedIcon else tab.unselectedIcon
-                        NavigationBarItem(
-                            selected = isSelected,
-                            onClick = { activeTab = tab },
-                            colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = scheme.onSecondaryContainer,
-                                selectedTextColor = scheme.primary,
-                                indicatorColor = scheme.secondaryContainer,
-                                unselectedIconColor = scheme.onSurfaceVariant,
-                                unselectedTextColor = scheme.onSurfaceVariant,
-                            ),
-                            icon = {
-                                if (tab == AppTab.BASKET && basketState.totalItemCount > 0) {
-                                    BadgedBox(
-                                        badge = {
-                                            Badge(
-                                                containerColor = scheme.error,
-                                                contentColor = scheme.onError,
-                                            ) {
-                                                Text(
-                                                    text = basketState.totalItemCount.toString(),
-                                                    style = MaterialTheme.typography.labelSmall.tabularNums(),
-                                                )
-                                            }
-                                        },
-                                    ) {
+            if (!showPinPicker) {
+                Column {
+                    HorizontalDivider(color = scheme.outlineVariant)
+                    NavigationBar(
+                        containerColor = colors.navBarSurface,
+                        contentColor = scheme.onSurface,
+                    ) {
+                        AppTab.entries.forEach { tab ->
+                            val isSelected = activeTab == tab
+                            val icon = if (isSelected) tab.selectedIcon else tab.unselectedIcon
+                            NavigationBarItem(
+                                selected = isSelected,
+                                onClick = { activeTab = tab },
+                                colors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = scheme.onSecondaryContainer,
+                                    selectedTextColor = scheme.primary,
+                                    indicatorColor = scheme.secondaryContainer,
+                                    unselectedIconColor = scheme.onSurfaceVariant,
+                                    unselectedTextColor = scheme.onSurfaceVariant,
+                                ),
+                                icon = {
+                                    if (tab == AppTab.BASKET && basketState.totalItemCount > 0) {
+                                        BadgedBox(
+                                            badge = {
+                                                Badge(
+                                                    containerColor = scheme.error,
+                                                    contentColor = scheme.onError,
+                                                ) {
+                                                    Text(
+                                                        text = basketState.totalItemCount.toString(),
+                                                        style = MaterialTheme.typography.labelSmall.tabularNums(),
+                                                    )
+                                                }
+                                            },
+                                        ) {
+                                            Icon(icon, contentDescription = tab.label)
+                                        }
+                                    } else {
                                         Icon(icon, contentDescription = tab.label)
                                     }
-                                } else {
-                                    Icon(icon, contentDescription = tab.label)
-                                }
-                            },
-                            label = {
-                                Text(
-                                    text = tab.label,
-                                    style = MaterialTheme.typography.labelSmall,
-                                )
-                            },
-                        )
+                                },
+                                label = {
+                                    Text(
+                                        text = tab.label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                    )
+                                },
+                            )
+                        }
                     }
                 }
             }
         },
     ) { innerPadding ->
         Box(modifier = Modifier.padding(innerPadding)) {
-            when (activeTab) {
-                AppTab.SEARCH -> SearchScreen(
-                    viewModel = searchViewModel,
-                    basketViewModel = basketViewModel,
-                    selectedPin = pinState.selectedPin,
-                    storeContexts = pinState.storeContexts,
-                    onOpenPinPicker = { activeTab = AppTab.PIN },
-                )
-                AppTab.BASKET -> BasketScreen(
-                    viewModel = basketViewModel,
-                    onLaunchWebViewCheckout = launchInAppCheckout,
-                    onLaunchNativeCheckout = launchNativeCheckout,
-                )
-                AppTab.ACCOUNTS -> AccountsScreen(
-                    viewModel = accountsViewModel,
-                    backendState = backendState,
-                    onSaveBackendUrl = { url ->
-                        scope.launch { container.updateBackendBaseUrl(url) }
-                    },
-                    onRefreshBackend = {
-                        scope.launch { container.refreshRemoteConfigs() }
-                    },
-                    onPreferencesChanged = basketViewModel::refreshComparison,
-                )
-                AppTab.PIN -> PinPickerScreen(
+            if (showPinPicker) {
+                PinPickerScreen(
                     viewModel = pinViewModel,
+                    onBack = { showPinPicker = false },
                     onPinConfirmed = {
                         val selectedPin = pinViewModel.uiState.value.selectedPin
                         scope.launch {
                             runCatching { container.securePreferences.setSavedDeliveryPin(selectedPin) }
                         }
                         basketViewModel.refreshComparison()
-                        activeTab = AppTab.SEARCH
+                        showPinPicker = false
                     },
                 )
+            } else {
+                when (activeTab) {
+                    AppTab.SEARCH -> SearchScreen(
+                        viewModel = searchViewModel,
+                        basketViewModel = basketViewModel,
+                        selectedPin = pinState.selectedPin,
+                        storeContexts = pinState.storeContexts,
+                        onOpenPinPicker = { showPinPicker = true },
+                    )
+                    AppTab.BASKET -> BasketScreen(
+                        viewModel = basketViewModel,
+                        onLaunchWebViewCheckout = launchInAppCheckout,
+                        onLaunchNativeCheckout = launchNativeCheckout,
+                    )
+                    AppTab.ACCOUNTS -> AccountsScreen(
+                        viewModel = accountsViewModel,
+                        themeMode = themeMode,
+                        onThemeModeChange = onThemeModeChange,
+                        backendState = backendState,
+                        onSaveBackendUrl = { url ->
+                            scope.launch { container.updateBackendBaseUrl(url) }
+                        },
+                        onRefreshBackend = {
+                            scope.launch { container.refreshRemoteConfigs() }
+                        },
+                        onPreferencesChanged = basketViewModel::refreshComparison,
+                    )
+                }
             }
         }
     }

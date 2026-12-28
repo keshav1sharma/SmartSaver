@@ -33,6 +33,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.LocationOn
@@ -83,6 +84,7 @@ import kotlin.coroutines.resume
 @Composable
 fun PinPickerScreen(
     viewModel: PinPickerViewModel,
+    onBack: (() -> Unit)? = null,
     onPinConfirmed: () -> Unit = {},
 ) {
     val state by viewModel.uiState.collectAsState()
@@ -172,22 +174,42 @@ fun PinPickerScreen(
             color = scheme.surface,
         ) {
             Column {
-                Column(
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                        .padding(
+                            start = if (onBack != null) 4.dp else 16.dp,
+                            end = 16.dp,
+                            top = 14.dp,
+                            bottom = 14.dp,
+                        ),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    Text(
-                        text = "Delivery Pin",
-                        style = MaterialTheme.typography.headlineLarge,
-                        color = scheme.onSurface,
-                    )
-                    Text(
-                        text = "Choose your area to check dark-store prices and live ETAs.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = scheme.onSurfaceVariant,
-                    )
+                    if (onBack != null) {
+                        IconButton(onClick = onBack) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = "Back",
+                                tint = scheme.onSurface,
+                            )
+                        }
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = "Delivery Pin",
+                            style = MaterialTheme.typography.headlineLarge,
+                            color = scheme.onSurface,
+                        )
+                        Text(
+                            text = "Choose your area to check dark-store prices and live ETAs.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = scheme.onSurfaceVariant,
+                        )
+                    }
                 }
                 HorizontalDivider(color = scheme.outlineVariant)
             }
