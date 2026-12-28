@@ -60,6 +60,7 @@ data class DesiredCartItem(
     val unitPricePaise: Long,
     val mrpPaise: Long,
     val cartHandle: ProviderCartHandle,
+    val imageUrl: String? = null,
 )
 
 @Serializable

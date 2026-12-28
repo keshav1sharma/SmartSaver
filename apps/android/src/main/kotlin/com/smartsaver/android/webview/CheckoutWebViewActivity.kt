@@ -330,7 +330,7 @@ class CheckoutWebViewActivity : ComponentActivity() {
             val packages = deepLinks.androidPackages
 
             val shareCandidate = shareCartUrl?.takeIf {
-                it.isNotBlank() && CompiledAllowlists.isOriginAllowed(platformId, it)
+                it.isNotBlank() && isAllowedShareCartLink(platformId, config, it)
             }
             val checkoutCandidates = buildList {
                 shareCandidate?.let(::add)
@@ -386,6 +386,34 @@ class CheckoutWebViewActivity : ComponentActivity() {
             }
 
             return false
+        }
+
+        private fun isAllowedShareCartLink(
+            platformId: PlatformId,
+            config: ProviderConfig,
+            url: String,
+        ): Boolean {
+            if (CompiledAllowlists.isOriginAllowed(platformId, url)) return true
+            if (config.deepLinks.iosUrlSchemes.any { scheme -> url.startsWith(scheme, ignoreCase = true) }) {
+                return true
+            }
+            val parsed = runCatching { Uri.parse(url) }.getOrNull() ?: return false
+            val scheme = parsed.scheme?.lowercase().orEmpty()
+            val host = parsed.host?.lowercase().orEmpty()
+            return when (platformId) {
+                PlatformId.BLINKIT -> {
+                    scheme == "grofers" ||
+                        scheme == "blinkit" ||
+                        (scheme == "https" && (
+                            host == "link.blinkit.com" ||
+                                host == "blinkit.onelink.me" ||
+                                host.endsWith(".blinkit.com") ||
+                                host == "grofers.com" ||
+                                host.endsWith(".grofers.com")
+                            ))
+                }
+                else -> false
+            }
         }
 
         private fun tryStartViewIntent(context: Context, uriString: String, packageName: String?): Boolean =
