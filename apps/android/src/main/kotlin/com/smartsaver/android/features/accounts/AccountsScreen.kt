@@ -7,6 +7,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -18,7 +19,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -29,7 +29,6 @@ import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -37,7 +36,6 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -51,15 +49,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.smartsaver.android.data.BackendSyncUiState
 import com.smartsaver.android.data.StoreCatalog
 import com.smartsaver.android.ui.components.StatusPill
 import com.smartsaver.android.ui.components.StoreChip
-import com.smartsaver.android.ui.theme.SmartSaverColors
+import com.smartsaver.android.ui.theme.BotanicalMonoStyle
+import com.smartsaver.android.ui.theme.SmartSaverTheme
 import com.smartsaver.core.model.PlatformId
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -72,84 +69,114 @@ fun AccountsScreen(
     onPreferencesChanged: () -> Unit = {},
 ) {
     val state by viewModel.uiState.collectAsState()
+    val scheme = MaterialTheme.colorScheme
+    val colors = SmartSaverTheme.colors
 
-    LazyColumn(
+    Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(SmartSaverColors.CanvasWarm),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+            .background(scheme.background),
     ) {
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("Store Accounts", style = MaterialTheme.typography.headlineSmall)
-                Text(
-                    "Connect optional accounts for membership pricing and live cart sync.",
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
-        }
-
-        if (backendState != null) {
-            item {
-                BackendServerCard(
-                    backendState = backendState,
-                    onSaveUrl = onSaveBackendUrl,
-                    onSync = onRefreshBackend,
-                )
-            }
-        }
-
-        item {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                color = SmartSaverColors.SavingsBg,
-                shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.dp, SmartSaverColors.EmeraldContainer),
-            ) {
-                Row(
-                    modifier = Modifier.padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+        // Header
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            color = scheme.surface,
+        ) {
+            Column {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    Icon(
-                        Icons.Rounded.Lock,
-                        contentDescription = null,
-                        tint = SmartSaverColors.EmeraldDark,
-                        modifier = Modifier.size(20.dp),
+                    Text(
+                        text = "Store Accounts",
+                        style = MaterialTheme.typography.headlineLarge,
+                        color = scheme.onSurface,
                     )
                     Text(
-                        text = "Your login stays on your phone — cookies and tokens are never sent to SmartSaver servers.",
+                        text = "Connect optional accounts for membership pricing and live cart sync.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = SmartSaverColors.EmeraldDark,
+                        color = scheme.onSurfaceVariant,
+                    )
+                }
+                HorizontalDivider(color = scheme.outlineVariant)
+            }
+        }
+
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(scheme.background),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            if (backendState != null) {
+                item {
+                    BackendServerCard(
+                        backendState = backendState,
+                        onSaveUrl = onSaveBackendUrl,
+                        onSync = onRefreshBackend,
                     )
                 }
             }
-        }
 
-        items(StoreCatalog.activeM1Platforms, key = { it.wireName }) { platformId ->
-            val account = state.accounts[platformId] ?: StoreAccountState(platformId)
-            StoreAccountCard(
-                account = account,
-                onConnect = { viewModel.openCoachingSheet(platformId) },
-                onDisconnect = {
-                    viewModel.disconnect(platformId, onCompleted = onPreferencesChanged)
-                },
-                onSelectMembership = { tier ->
-                    viewModel.setMembershipTier(platformId, tier)
-                    onPreferencesChanged()
-                },
-                onToggleWallet = { enabled ->
-                    viewModel.toggleWalletCredit(platformId, enabled)
-                    onPreferencesChanged()
-                },
-            )
+            // On-Device Privacy Banner
+            item {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = colors.savingsBg,
+                    shape = RoundedCornerShape(20.dp),
+                    border = BorderStroke(1.dp, scheme.outlineVariant),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Lock,
+                            contentDescription = null,
+                            tint = scheme.primary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Text(
+                            text = "Your login stays on your phone — cookies and tokens are never sent to SmartSaver servers.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.savingsText,
+                        )
+                    }
+                }
+            }
+
+            items(StoreCatalog.activeM1Platforms, key = { it.wireName }) { platformId ->
+                val account = state.accounts[platformId] ?: StoreAccountState(platformId)
+                StoreAccountCard(
+                    account = account,
+                    onConnect = { viewModel.openCoachingSheet(platformId) },
+                    onDisconnect = {
+                        viewModel.disconnect(platformId, onCompleted = onPreferencesChanged)
+                    },
+                    onSelectMembership = { tier ->
+                        viewModel.setMembershipTier(platformId, tier)
+                        onPreferencesChanged()
+                    },
+                    onToggleWallet = { enabled ->
+                        viewModel.toggleWalletCredit(platformId, enabled)
+                        onPreferencesChanged()
+                    },
+                )
+            }
         }
     }
 
     state.coachingStore?.let { platformId ->
         val meta = StoreCatalog.metadata(platformId)
-        ModalBottomSheet(onDismissRequest = viewModel::dismissCoachingSheet) {
+        ModalBottomSheet(
+            onDismissRequest = viewModel::dismissCoachingSheet,
+            containerColor = colors.cardSurface,
+            contentColor = scheme.onSurface,
+        ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -161,24 +188,32 @@ fun AccountsScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Icon(
-                        Icons.Rounded.VerifiedUser,
+                        imageVector = Icons.Rounded.VerifiedUser,
                         contentDescription = null,
-                        tint = SmartSaverColors.EmeraldPrimary,
+                        tint = scheme.primary,
                     )
-                    Text("Sign in to ${meta.displayName}", style = MaterialTheme.typography.titleLarge)
+                    Text(
+                        text = "Sign in to ${meta.displayName}",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = scheme.onSurface,
+                    )
                 }
                 Text(
-                    "Your login stays on your phone. SmartSaver opens ${meta.displayName} directly in a local WebView so cookies stay isolated on-device and are never uploaded.",
+                    text = "Your login stays on your phone. SmartSaver opens ${meta.displayName} directly in a local WebView so cookies stay isolated on-device and are never uploaded.",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = SmartSaverColors.SlateMuted,
+                    color = scheme.onSurfaceVariant,
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Button(
                     onClick = viewModel::proceedToWebViewSignIn,
                     modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.buttonColors(containerColor = SmartSaverColors.EmeraldPrimary),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = scheme.primary,
+                        contentColor = scheme.onPrimary,
+                    ),
                 ) {
-                    Text("Continue to ${meta.displayName} sign-in")
+                    Text("Continue to ${meta.displayName} sign-in", style = MaterialTheme.typography.labelLarge)
                 }
                 Spacer(modifier = Modifier.height(12.dp))
             }
@@ -187,7 +222,11 @@ fun AccountsScreen(
 
     state.signInStore?.let { platformId ->
         val meta = StoreCatalog.metadata(platformId)
-        ModalBottomSheet(onDismissRequest = viewModel::dismissSignInSheet) {
+        ModalBottomSheet(
+            onDismissRequest = viewModel::dismissSignInSheet,
+            containerColor = colors.cardSurface,
+            contentColor = scheme.onSurface,
+        ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -199,11 +238,15 @@ fun AccountsScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("${meta.displayName} Sign-In", style = MaterialTheme.typography.titleLarge)
+                    Text(
+                        text = "${meta.displayName} Sign-In",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = scheme.onSurface,
+                    )
                     StatusPill(
                         text = "On-device only",
-                        containerColor = SmartSaverColors.SavingsBg,
-                        contentColor = SmartSaverColors.SavingsGreen,
+                        containerColor = colors.savingsBg,
+                        contentColor = colors.savingsText,
                     )
                 }
                 SignInWebViewBox(
@@ -219,9 +262,13 @@ fun AccountsScreen(
                         onPreferencesChanged()
                     },
                     modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.buttonColors(containerColor = SmartSaverColors.EmeraldPrimary),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = scheme.primary,
+                        contentColor = scheme.onPrimary,
+                    ),
                 ) {
-                    Text("I've signed in")
+                    Text("I've signed in", style = MaterialTheme.typography.labelLarge)
                 }
                 Spacer(modifier = Modifier.height(12.dp))
             }
@@ -235,6 +282,8 @@ private fun BackendServerCard(
     onSaveUrl: (String) -> Unit,
     onSync: () -> Unit,
 ) {
+    val scheme = MaterialTheme.colorScheme
+    val colors = SmartSaverTheme.colors
     var draftUrl by remember { mutableStateOf(backendState.baseUrl) }
     LaunchedEffect(backendState.baseUrl) {
         draftUrl = backendState.baseUrl
@@ -242,68 +291,94 @@ private fun BackendServerCard(
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        color = SmartSaverColors.SurfaceWhite,
-        shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(1.dp, SmartSaverColors.BorderLight),
+        color = colors.cardSurface,
+        shape = RoundedCornerShape(20.dp),
+        border = BorderStroke(1.dp, scheme.outlineVariant),
+        shadowElevation = if (colors.isDark) 0.dp else 1.dp,
     ) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Match & Config Server", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    text = "Match & Config Server",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = scheme.onSurface,
+                )
                 StatusPill(
                     text = when {
                         backendState.isSyncing -> "Syncing..."
                         backendState.isOnline -> "Online"
                         else -> "Offline"
                     },
-                    containerColor = when {
-                        backendState.isOnline -> SmartSaverColors.SavingsBg
-                        else -> SmartSaverColors.AmberBg
-                    },
-                    contentColor = when {
-                        backendState.isOnline -> SmartSaverColors.SavingsGreen
-                        else -> SmartSaverColors.AmberText
-                    },
+                    containerColor = if (backendState.isOnline) colors.savingsBg else colors.amberBg,
+                    contentColor = if (backendState.isOnline) colors.savingsText else colors.amberText,
                 )
             }
 
             Text(
                 text = backendState.statusSummary,
                 style = MaterialTheme.typography.bodySmall,
-                color = SmartSaverColors.SlateMuted,
+                color = scheme.onSurfaceVariant,
             )
 
-            OutlinedTextField(
-                value = draftUrl,
-                onValueChange = { draftUrl = it },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-                label = { Text("Backend URL") },
-                placeholder = { Text("http://127.0.0.1:8000") },
-                shape = RoundedCornerShape(12.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = SmartSaverColors.CanvasWarm,
-                    unfocusedContainerColor = SmartSaverColors.CanvasWarm,
-                    focusedBorderColor = SmartSaverColors.EmeraldPrimary,
-                    unfocusedBorderColor = SmartSaverColors.BorderLight,
-                ),
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = "Backend URL",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = scheme.onSurfaceVariant,
+                )
+                OutlinedTextField(
+                    value = draftUrl,
+                    onValueChange = { draftUrl = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    textStyle = BotanicalMonoStyle.copy(color = scheme.onSurface),
+                    placeholder = {
+                        Text(
+                            text = "http://127.0.0.1:8000",
+                            style = BotanicalMonoStyle,
+                            color = scheme.onSurfaceVariant,
+                        )
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = colors.nestedSurface,
+                        unfocusedContainerColor = colors.nestedSurface,
+                        focusedBorderColor = scheme.primary,
+                        unfocusedBorderColor = scheme.outlineVariant,
+                        cursorColor = scheme.primary,
+                    ),
+                )
+            }
 
             Row(
                 modifier = Modifier.horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                SuggestionChip(
-                    onClick = { draftUrl = "http://127.0.0.1:8000" },
-                    label = { Text("USB (127.0.0.1)", style = MaterialTheme.typography.labelSmall) },
-                )
-                SuggestionChip(
-                    onClick = { draftUrl = "http://10.0.2.2:8000" },
-                    label = { Text("Emulator (10.0.2.2)", style = MaterialTheme.typography.labelSmall) },
-                )
+                listOf(
+                    "USB (127.0.0.1)" to "http://127.0.0.1:8000",
+                    "Emulator (10.0.2.2)" to "http://10.0.2.2:8000",
+                ).forEach { (label, url) ->
+                    Surface(
+                        modifier = Modifier.clickable { draftUrl = url },
+                        color = colors.chipSurface,
+                        shape = RoundedCornerShape(999.dp),
+                        border = BorderStroke(1.dp, scheme.outlineVariant),
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = scheme.onSurface,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        )
+                    }
+                }
             }
 
             Row(
@@ -313,18 +388,27 @@ private fun BackendServerCard(
                 Button(
                     onClick = { onSaveUrl(draftUrl) },
                     enabled = !backendState.isSyncing,
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = SmartSaverColors.EmeraldPrimary),
+                    modifier = Modifier.weight(2f),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = scheme.primary,
+                        contentColor = scheme.onPrimary,
+                    ),
                 ) {
-                    Text("Save & Sync")
+                    Text("Save & Sync", style = MaterialTheme.typography.labelLarge)
                 }
                 OutlinedButton(
                     onClick = onSync,
                     enabled = !backendState.isSyncing,
-                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, scheme.outlineVariant),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = colors.chipSurface,
+                        contentColor = scheme.primary,
+                    ),
                 ) {
-                    Text("Test")
+                    Text("Test", style = MaterialTheme.typography.labelLarge)
                 }
             }
         }
@@ -340,14 +424,20 @@ private fun StoreAccountCard(
     onToggleWallet: (Boolean) -> Unit,
 ) {
     val meta = StoreCatalog.metadata(account.platformId)
+    val scheme = MaterialTheme.colorScheme
+    val colors = SmartSaverTheme.colors
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        color = SmartSaverColors.SurfaceWhite,
-        shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(1.dp, SmartSaverColors.BorderLight),
+        color = colors.cardSurface,
+        shape = RoundedCornerShape(20.dp),
+        border = BorderStroke(1.dp, scheme.outlineVariant),
+        shadowElevation = if (colors.isDark) 0.dp else 1.dp,
     ) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -359,34 +449,59 @@ private fun StoreAccountCard(
                 ) {
                     StoreChip(platformId = account.platformId)
                     Column {
-                        Text(meta.displayName, style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            text = meta.displayName,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = scheme.onSurface,
+                        )
                         Text(
                             text = "${account.lastSyncedLabel} · gen #${account.sessionGeneration}",
                             style = MaterialTheme.typography.bodySmall,
+                            color = scheme.onSurfaceVariant,
                         )
                     }
                 }
                 StatusPill(
                     text = if (account.isConnected) "Connected" else "Guest",
-                    containerColor = if (account.isConnected) SmartSaverColors.SavingsBg else Color(0xFFF1F5F9),
-                    contentColor = if (account.isConnected) SmartSaverColors.SavingsGreen else SmartSaverColors.SlateMuted,
+                    containerColor = if (account.isConnected) {
+                        colors.savingsBg
+                    } else {
+                        if (colors.isDark) scheme.surfaceContainerHigh else colors.nestedSurface
+                    },
+                    contentColor = if (account.isConnected) colors.savingsText else scheme.onSurfaceVariant,
                 )
             }
 
-            HorizontalDivider(color = SmartSaverColors.BorderLight)
+            HorizontalDivider(color = scheme.outlineVariant)
 
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Membership tier", style = MaterialTheme.typography.labelMedium, color = SmartSaverColors.SlateMuted)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Membership tier",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = scheme.onSurfaceVariant,
+                )
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     meta.membershipOptions.forEach { tier ->
-                        FilterChip(
-                            selected = account.membershipTier == tier,
-                            onClick = { onSelectMembership(tier) },
-                            label = { Text(tier, style = MaterialTheme.typography.labelSmall) },
-                        )
+                        val selected = account.membershipTier == tier
+                        Surface(
+                            modifier = Modifier.clickable { onSelectMembership(tier) },
+                            color = if (selected) colors.savingsBg else colors.chipSurface,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = if (selected) scheme.primary else scheme.outlineVariant,
+                            ),
+                        ) {
+                            Text(
+                                text = tier,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (selected) colors.savingsText else scheme.onSurface,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -397,18 +512,26 @@ private fun StoreAccountCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Include wallet credit", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                    Text("Apply available store cash in quotes", style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        text = "Include wallet credit",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = scheme.onSurface,
+                    )
+                    Text(
+                        text = "Apply available store cash in quotes",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant,
+                    )
                 }
                 Switch(
                     checked = account.includeWalletCredit,
                     onCheckedChange = onToggleWallet,
                     colors = SwitchDefaults.colors(
-                        checkedThumbColor = SmartSaverColors.SurfaceWhite,
-                        checkedTrackColor = SmartSaverColors.EmeraldPrimary,
-                        uncheckedThumbColor = SmartSaverColors.SurfaceWhite,
-                        uncheckedTrackColor = Color(0xFFCBD5E1),
-                        uncheckedBorderColor = Color(0xFF94A3B8),
+                        checkedThumbColor = scheme.onPrimary,
+                        checkedTrackColor = scheme.primary,
+                        uncheckedThumbColor = colors.switchUncheckedThumb,
+                        uncheckedTrackColor = colors.switchUncheckedTrack,
+                        uncheckedBorderColor = scheme.outlineVariant,
                     ),
                 )
             }
@@ -417,20 +540,28 @@ private fun StoreAccountCard(
                 OutlinedButton(
                     onClick = onDisconnect,
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, SmartSaverColors.DangerRed),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = SmartSaverColors.DangerRed),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, scheme.error),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = colors.chipSurface,
+                        contentColor = scheme.error,
+                    ),
+                    contentPadding = PaddingValues(vertical = 12.dp),
                 ) {
-                    Text("Disconnect & clear cookies")
+                    Text("Disconnect & clear cookies", style = MaterialTheme.typography.labelLarge)
                 }
             } else {
                 Button(
                     onClick = onConnect,
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = SmartSaverColors.EmeraldPrimary),
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(vertical = 12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = scheme.primary,
+                        contentColor = scheme.onPrimary,
+                    ),
                 ) {
-                    Text("Connect ${meta.displayName}")
+                    Text("Connect ${meta.displayName}", style = MaterialTheme.typography.labelLarge)
                 }
             }
         }
@@ -444,6 +575,7 @@ private fun SignInWebViewBox(
     url: String,
     modifier: Modifier = Modifier,
 ) {
+    val scheme = MaterialTheme.colorScheme
     val config = StoreCatalog.defaultConfigs[platformId]
     val allowedHosts = config?.allowedOrigins.orEmpty().mapNotNull { Uri.parse(it).host?.lowercase() }.toSet()
     val blockedSchemes = config?.webviewRules?.blockNavigationSchemes.orEmpty().map(String::lowercase).toSet()
@@ -451,7 +583,7 @@ private fun SignInWebViewBox(
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(12.dp),
-        border = BorderStroke(1.dp, SmartSaverColors.BorderLight),
+        border = BorderStroke(1.dp, scheme.outlineVariant),
     ) {
         AndroidView(
             factory = { context ->
@@ -464,8 +596,8 @@ private fun SignInWebViewBox(
                             request: WebResourceRequest?,
                         ): Boolean {
                             val targetUri = request?.url ?: return true
-                            val scheme = targetUri.scheme?.lowercase().orEmpty()
-                            if (scheme != "https" || scheme in blockedSchemes) {
+                            val schemeName = targetUri.scheme?.lowercase().orEmpty()
+                            if (schemeName != "https" || schemeName in blockedSchemes) {
                                 return true
                             }
                             val host = targetUri.host?.lowercase().orEmpty()

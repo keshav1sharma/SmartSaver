@@ -8,15 +8,22 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.LocationOn
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.ShoppingBasket
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.ShoppingBasket
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
@@ -45,8 +52,8 @@ import com.smartsaver.android.features.basket.BasketViewModel
 import com.smartsaver.android.features.search.SearchScreen
 import com.smartsaver.android.features.search.SearchViewModel
 import com.smartsaver.android.share.ShareTitleParser
-import com.smartsaver.android.ui.theme.SmartSaverColors
 import com.smartsaver.android.ui.theme.SmartSaverTheme
+import com.smartsaver.android.ui.theme.tabularNums
 import com.smartsaver.android.webview.CheckoutWebViewActivity
 import com.smartsaver.core.connectors.DesiredCartItem
 import com.smartsaver.core.connectors.StoreContext
@@ -58,11 +65,15 @@ import com.smartsaver.core.model.PlatformId
 import com.smartsaver.core.model.ProviderCartHandle
 import kotlinx.coroutines.launch
 
-private enum class AppTab(val label: String, val icon: ImageVector) {
-    SEARCH("Search", Icons.Rounded.Search),
-    BASKET("Basket", Icons.Rounded.ShoppingBasket),
-    ACCOUNTS("Accounts", Icons.Rounded.Person),
-    PIN("Pin", Icons.Rounded.LocationOn),
+private enum class AppTab(
+    val label: String,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector,
+) {
+    SEARCH("Search", Icons.Rounded.Search, Icons.Outlined.Search),
+    BASKET("Basket", Icons.Rounded.ShoppingBasket, Icons.Outlined.ShoppingBasket),
+    ACCOUNTS("Accounts", Icons.Rounded.Person, Icons.Outlined.Person),
+    PIN("Pin", Icons.Rounded.LocationOn, Icons.Outlined.LocationOn),
 }
 
 class MainActivity : ComponentActivity() {
@@ -330,38 +341,60 @@ private fun SmartSaverRoot(
         }
     }
 
+    val scheme = MaterialTheme.colorScheme
+    val colors = SmartSaverTheme.colors
+
     Scaffold(
+        containerColor = scheme.background,
         bottomBar = {
-            NavigationBar(
-                containerColor = SmartSaverColors.SurfaceWhite,
-                contentColor = SmartSaverColors.SlateInk,
-            ) {
-                AppTab.entries.forEach { tab ->
-                    NavigationBarItem(
-                        selected = activeTab == tab,
-                        onClick = { activeTab = tab },
-                        colors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = SmartSaverColors.EmeraldDark,
-                            selectedTextColor = SmartSaverColors.EmeraldDark,
-                            indicatorColor = SmartSaverColors.EmeraldContainer,
-                            unselectedIconColor = SmartSaverColors.SlateMuted,
-                            unselectedTextColor = SmartSaverColors.SlateMuted,
-                        ),
-                        icon = {
-                            if (tab == AppTab.BASKET && basketState.totalItemCount > 0) {
-                                BadgedBox(
-                                    badge = {
-                                        Badge { Text(basketState.totalItemCount.toString()) }
-                                    },
-                                ) {
-                                    Icon(tab.icon, contentDescription = tab.label)
+            Column {
+                HorizontalDivider(color = scheme.outlineVariant)
+                NavigationBar(
+                    containerColor = colors.navBarSurface,
+                    contentColor = scheme.onSurface,
+                ) {
+                    AppTab.entries.forEach { tab ->
+                        val isSelected = activeTab == tab
+                        val icon = if (isSelected) tab.selectedIcon else tab.unselectedIcon
+                        NavigationBarItem(
+                            selected = isSelected,
+                            onClick = { activeTab = tab },
+                            colors = NavigationBarItemDefaults.colors(
+                                selectedIconColor = scheme.onSecondaryContainer,
+                                selectedTextColor = scheme.primary,
+                                indicatorColor = scheme.secondaryContainer,
+                                unselectedIconColor = scheme.onSurfaceVariant,
+                                unselectedTextColor = scheme.onSurfaceVariant,
+                            ),
+                            icon = {
+                                if (tab == AppTab.BASKET && basketState.totalItemCount > 0) {
+                                    BadgedBox(
+                                        badge = {
+                                            Badge(
+                                                containerColor = scheme.error,
+                                                contentColor = scheme.onError,
+                                            ) {
+                                                Text(
+                                                    text = basketState.totalItemCount.toString(),
+                                                    style = MaterialTheme.typography.labelSmall.tabularNums(),
+                                                )
+                                            }
+                                        },
+                                    ) {
+                                        Icon(icon, contentDescription = tab.label)
+                                    }
+                                } else {
+                                    Icon(icon, contentDescription = tab.label)
                                 }
-                            } else {
-                                Icon(tab.icon, contentDescription = tab.label)
-                            }
-                        },
-                        label = { Text(tab.label) },
-                    )
+                            },
+                            label = {
+                                Text(
+                                    text = tab.label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                )
+                            },
+                        )
+                    }
                 }
             }
         },

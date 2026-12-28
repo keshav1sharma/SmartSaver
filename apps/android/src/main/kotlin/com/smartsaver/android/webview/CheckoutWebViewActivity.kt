@@ -49,7 +49,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.smartsaver.android.data.StoreCatalog
-import com.smartsaver.android.ui.theme.SmartSaverColors
 import com.smartsaver.android.ui.theme.SmartSaverTheme
 import com.smartsaver.core.config.CompiledAllowlists
 import com.smartsaver.core.model.AppHandoffSupport
@@ -444,7 +443,11 @@ private fun CheckoutWebViewScreen(
     onDone: () -> Unit,
     webViewFactory: (Context) -> WebView,
 ) {
+    val scheme = MaterialTheme.colorScheme
+    val colors = SmartSaverTheme.colors
+
     Scaffold(
+        containerColor = scheme.background,
         topBar = {
             TopAppBar(
                 title = {
@@ -452,12 +455,13 @@ private fun CheckoutWebViewScreen(
                         Text(
                             text = storeName,
                             style = MaterialTheme.typography.titleMedium,
+                            color = scheme.onSurface,
                             fontWeight = FontWeight.SemiBold,
                         )
                         Text(
                             text = "In-App Checkout",
                             style = MaterialTheme.typography.labelSmall,
-                            color = SmartSaverColors.SlateMuted,
+                            color = scheme.onSurfaceVariant,
                         )
                     }
                 },
@@ -466,6 +470,7 @@ private fun CheckoutWebViewScreen(
                         TextButton(
                             onClick = onOpenNativeApp,
                             contentPadding = PaddingValues(horizontal = 8.dp),
+                            colors = ButtonDefaults.textButtonColors(contentColor = scheme.onSurfaceVariant),
                         ) {
                             Text("Open Native App", style = MaterialTheme.typography.labelMedium)
                         }
@@ -473,14 +478,14 @@ private fun CheckoutWebViewScreen(
                     TextButton(
                         onClick = onDone,
                         colors = ButtonDefaults.textButtonColors(
-                            contentColor = SmartSaverColors.EmeraldPrimary,
+                            contentColor = scheme.primary,
                         ),
                     ) {
-                        Text("Done", fontWeight = FontWeight.SemiBold)
+                        Text("Done", style = MaterialTheme.typography.labelLarge)
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = SmartSaverColors.SurfaceWhite,
+                    containerColor = scheme.surface,
                 ),
             )
         },
@@ -488,6 +493,7 @@ private fun CheckoutWebViewScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .background(scheme.background)
                 .padding(innerPadding),
         ) {
             if (isLoading) {
@@ -496,8 +502,8 @@ private fun CheckoutWebViewScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(3.dp),
-                    color = SmartSaverColors.EmeraldPrimary,
-                    trackColor = SmartSaverColors.EmeraldContainer,
+                    color = scheme.primary,
+                    trackColor = scheme.secondaryContainer,
                 )
             }
 
@@ -506,8 +512,8 @@ private fun CheckoutWebViewScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 12.dp, vertical = 6.dp),
-                    color = SmartSaverColors.DangerBg,
-                    shape = RoundedCornerShape(8.dp),
+                    color = scheme.errorContainer,
+                    shape = RoundedCornerShape(12.dp),
                 ) {
                     Row(
                         modifier = Modifier
@@ -520,16 +526,16 @@ private fun CheckoutWebViewScreen(
                             text = mainFrameError,
                             modifier = Modifier.weight(1f),
                             style = MaterialTheme.typography.bodySmall,
-                            color = SmartSaverColors.DangerRed,
+                            color = scheme.onErrorContainer,
                         )
                         TextButton(
                             onClick = onRetry,
                             contentPadding = PaddingValues(horizontal = 8.dp),
                             colors = ButtonDefaults.textButtonColors(
-                                contentColor = SmartSaverColors.DangerRed,
+                                contentColor = scheme.onErrorContainer,
                             ),
                         ) {
-                            Text("Retry", fontWeight = FontWeight.SemiBold)
+                            Text("Retry", style = MaterialTheme.typography.labelMedium)
                         }
                     }
                 }
@@ -540,14 +546,14 @@ private fun CheckoutWebViewScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 12.dp, vertical = 6.dp),
-                    color = SmartSaverColors.SavingsBg,
-                    shape = RoundedCornerShape(8.dp),
+                    color = colors.savingsBg,
+                    shape = RoundedCornerShape(12.dp),
                 ) {
                     Text(
                         text = handoffNote,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                         style = MaterialTheme.typography.bodySmall,
-                        color = SmartSaverColors.EmeraldDark,
+                        color = colors.savingsText,
                     )
                 }
             }
@@ -557,18 +563,18 @@ private fun CheckoutWebViewScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 12.dp, vertical = 4.dp),
-                    color = SmartSaverColors.CanvasWarm,
-                    shape = RoundedCornerShape(8.dp),
+                    color = colors.amberBg,
+                    shape = RoundedCornerShape(12.dp),
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
                             text = statusMessage,
                             style = MaterialTheme.typography.bodySmall,
-                            color = SmartSaverColors.AmberText,
+                            color = colors.amberText,
                         )
                     }
                 }
@@ -577,7 +583,7 @@ private fun CheckoutWebViewScreen(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(SmartSaverColors.SurfaceWhite),
+                    .background(colors.cardSurface),
             ) {
                 AndroidView(
                     factory = webViewFactory,

@@ -53,12 +53,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import com.smartsaver.android.ui.theme.SmartSaverColors
+import com.smartsaver.android.ui.theme.BotanicalMonoStyle
+import com.smartsaver.android.ui.theme.SmartSaverTheme
 import com.smartsaver.core.connectors.DeliveryPin
 import java.util.Locale
 
@@ -73,6 +73,8 @@ fun InteractiveMapCard(
     onDropPin: (lat: Double, lng: Double) -> Unit,
     onExpandMap: () -> Unit,
 ) {
+    val scheme = MaterialTheme.colorScheme
+    val colors = SmartSaverTheme.colors
     var centerLat by remember(pin.addressId) { mutableDoubleStateOf(pin.lat) }
     var centerLng by remember(pin.addressId) { mutableDoubleStateOf(pin.lng) }
     var hasMoved by remember(pin.addressId) { mutableStateOf(false) }
@@ -94,24 +96,38 @@ fun InteractiveMapCard(
         )
     }
 
+    LaunchedEffect(colors.isDark, webViewRef) {
+        val styleUrl = if (colors.isDark) {
+            "https://tiles.openfreemap.org/styles/dark"
+        } else {
+            "https://tiles.openfreemap.org/styles/liberty"
+        }
+        webViewRef?.evaluateJavascript(
+            "window.__ssSetStyle && window.__ssSetStyle('$styleUrl', ${colors.isDark});",
+            null,
+        )
+    }
+
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        color = SmartSaverColors.SurfaceWhite,
-        shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(1.dp, SmartSaverColors.BorderLight),
+        color = colors.cardSurface,
+        shape = RoundedCornerShape(20.dp),
+        border = BorderStroke(1.dp, scheme.outlineVariant),
+        shadowElevation = if (colors.isDark) 0.dp else 1.dp,
     ) {
         Column {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(220.dp)
-                    .clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
-                    .background(Color(0xFFF3F4F6)),
+                    .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
+                    .background(colors.mapBackground),
             ) {
                 OpenFreeMapWebView(
                     initialLat = pin.lat,
                     initialLng = pin.lng,
                     initialZoom = DEFAULT_MAP_ZOOM,
+                    isDark = colors.isDark,
                     allowParentScrollInterception = true,
                     modifier = Modifier.fillMaxSize(),
                     onWebViewReady = { webViewRef = it },
@@ -128,14 +144,15 @@ fun InteractiveMapCard(
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .padding(10.dp),
-                    color = SmartSaverColors.SurfaceWhite.copy(alpha = 0.94f),
+                    color = colors.cardSurface.copy(alpha = 0.94f),
+                    border = BorderStroke(1.dp, scheme.outlineVariant),
                     shape = RoundedCornerShape(8.dp),
-                    shadowElevation = 2.dp,
+                    shadowElevation = if (colors.isDark) 0.dp else 2.dp,
                 ) {
                     Text(
                         text = if (hasMoved) "Tap \"Drop pin\" to use this spot" else "Drag or tap map to adjust pin",
                         style = MaterialTheme.typography.labelSmall,
-                        color = SmartSaverColors.SlateInk,
+                        color = scheme.onSurface,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                     )
                 }
@@ -144,18 +161,19 @@ fun InteractiveMapCard(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(8.dp),
-                    color = SmartSaverColors.SurfaceWhite.copy(alpha = 0.94f),
+                    color = colors.cardSurface.copy(alpha = 0.94f),
+                    border = BorderStroke(1.dp, scheme.outlineVariant),
                     shape = CircleShape,
-                    shadowElevation = 2.dp,
+                    shadowElevation = if (colors.isDark) 0.dp else 2.dp,
                 ) {
                     IconButton(
                         onClick = onExpandMap,
                         modifier = Modifier.size(34.dp),
                     ) {
                         Icon(
-                            Icons.Rounded.OpenInFull,
+                            imageVector = Icons.Rounded.OpenInFull,
                             contentDescription = "Expand map",
-                            tint = SmartSaverColors.SlateInk,
+                            tint = scheme.onSurface,
                             modifier = Modifier.size(18.dp),
                         )
                     }
@@ -165,23 +183,39 @@ fun InteractiveMapCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
                         text = "${storeCount.coerceAtLeast(4)} dark stores active nearby",
                         style = MaterialTheme.typography.bodySmall,
-                        color = SmartSaverColors.SlateMuted,
-                        fontWeight = FontWeight.Medium,
+                        color = scheme.onSurfaceVariant,
                     )
-                    Text(
-                        text = "${pin.city} · ${String.format(Locale.US, "%.4f, %.4f", centerLat, centerLng)}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = SmartSaverColors.EmeraldPrimary,
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = pin.city,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = scheme.primary,
+                        )
+                        Surface(
+                            color = colors.mapCoordBg,
+                            shape = RoundedCornerShape(6.dp),
+                        ) {
+                            Text(
+                                text = String.format(Locale.US, "%.4f, %.4f", centerLat, centerLng),
+                                style = BotanicalMonoStyle,
+                                color = colors.mapCoordText,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
                 }
+                Spacer(modifier = Modifier.width(8.dp))
                 Button(
                     onClick = {
                         readCurrentMapCenter(
@@ -192,28 +226,28 @@ fun InteractiveMapCard(
                         )
                     },
                     enabled = !isResolvingPin,
-                    shape = RoundedCornerShape(10.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = if (hasMoved) SmartSaverColors.EmeraldPrimary else SmartSaverColors.EmeraldContainer,
-                        contentColor = if (hasMoved) Color.White else SmartSaverColors.EmeraldDark,
+                        containerColor = if (hasMoved) scheme.primary else scheme.secondaryContainer,
+                        contentColor = if (hasMoved) scheme.onPrimary else scheme.onSecondaryContainer,
                     ),
                 ) {
                     if (isResolvingPin) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(14.dp),
                             strokeWidth = 2.dp,
-                            color = if (hasMoved) Color.White else SmartSaverColors.EmeraldDark,
+                            color = if (hasMoved) scheme.onPrimary else scheme.onSecondaryContainer,
                         )
                     } else {
                         Icon(
-                            Icons.Rounded.LocationOn,
+                            imageVector = Icons.Rounded.LocationOn,
                             contentDescription = null,
                             modifier = Modifier.size(16.dp),
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
-                            text = if (hasMoved) "Drop pin here" else "Set pin",
+                            text = if (hasMoved) "Drop pin" else "Set pin",
                             style = MaterialTheme.typography.labelMedium,
                         )
                     }
@@ -231,6 +265,8 @@ fun FullScreenMapPickerDialog(
     onRequestGpsRecenter: () -> Unit,
     onConfirmPin: (lat: Double, lng: Double) -> Unit,
 ) {
+    val scheme = MaterialTheme.colorScheme
+    val colors = SmartSaverTheme.colors
     var centerLat by remember(initialPin.lat, initialPin.lng) { mutableDoubleStateOf(initialPin.lat) }
     var centerLng by remember(initialPin.lat, initialPin.lng) { mutableDoubleStateOf(initialPin.lng) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
@@ -250,6 +286,18 @@ fun FullScreenMapPickerDialog(
         )
     }
 
+    LaunchedEffect(colors.isDark, webViewRef) {
+        val styleUrl = if (colors.isDark) {
+            "https://tiles.openfreemap.org/styles/dark"
+        } else {
+            "https://tiles.openfreemap.org/styles/liberty"
+        }
+        webViewRef?.evaluateJavascript(
+            "window.__ssSetStyle && window.__ssSetStyle('$styleUrl', ${colors.isDark});",
+            null,
+        )
+    }
+
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
@@ -257,12 +305,13 @@ fun FullScreenMapPickerDialog(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color(0xFFE6F4EA)),
+                .background(colors.mapBackground),
         ) {
             OpenFreeMapWebView(
                 initialLat = initialPin.lat,
                 initialLng = initialPin.lng,
                 initialZoom = 17,
+                isDark = colors.isDark,
                 allowParentScrollInterception = false,
                 modifier = Modifier.fillMaxSize(),
                 onWebViewReady = { webViewRef = it },
@@ -280,9 +329,10 @@ fun FullScreenMapPickerDialog(
                     .fillMaxWidth()
                     .statusBarsPadding()
                     .padding(14.dp),
-                color = SmartSaverColors.SurfaceWhite.copy(alpha = 0.96f),
-                shape = RoundedCornerShape(14.dp),
-                shadowElevation = 4.dp,
+                color = colors.cardSurface.copy(alpha = 0.96f),
+                border = BorderStroke(1.dp, scheme.outlineVariant),
+                shape = RoundedCornerShape(16.dp),
+                shadowElevation = if (colors.isDark) 0.dp else 4.dp,
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
@@ -291,28 +341,28 @@ fun FullScreenMapPickerDialog(
                 ) {
                     IconButton(onClick = onDismiss) {
                         Icon(
-                            Icons.Rounded.Close,
+                            imageVector = Icons.Rounded.Close,
                             contentDescription = "Close map",
-                            tint = SmartSaverColors.SlateInk,
+                            tint = scheme.onSurface,
                         )
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "Move map to drop pin",
                             style = MaterialTheme.typography.titleMedium,
-                            color = SmartSaverColors.SlateInk,
+                            color = scheme.onSurface,
                         )
                         Text(
                             text = "Drag or tap anywhere to place the marker",
                             style = MaterialTheme.typography.bodySmall,
-                            color = SmartSaverColors.SlateMuted,
+                            color = scheme.onSurfaceVariant,
                         )
                     }
                     IconButton(onClick = onRequestGpsRecenter) {
                         Icon(
-                            Icons.Rounded.MyLocation,
+                            imageVector = Icons.Rounded.MyLocation,
                             contentDescription = "Center on GPS",
-                            tint = SmartSaverColors.EmeraldPrimary,
+                            tint = scheme.primary,
                         )
                     }
                 }
@@ -324,13 +374,14 @@ fun FullScreenMapPickerDialog(
                     .fillMaxWidth()
                     .navigationBarsPadding()
                     .padding(14.dp),
-                color = SmartSaverColors.SurfaceWhite,
-                shape = RoundedCornerShape(16.dp),
-                shadowElevation = 6.dp,
+                color = colors.cardSurface,
+                border = BorderStroke(1.dp, scheme.outlineVariant),
+                shape = RoundedCornerShape(20.dp),
+                shadowElevation = if (colors.isDark) 0.dp else 6.dp,
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -339,14 +390,20 @@ fun FullScreenMapPickerDialog(
                     ) {
                         Text(
                             text = "Selected spot",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = SmartSaverColors.SlateInk,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = scheme.onSurface,
                         )
-                        Text(
-                            text = String.format(Locale.US, "%.5f, %.5f", centerLat, centerLng),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = SmartSaverColors.SlateMuted,
-                        )
+                        Surface(
+                            color = colors.mapCoordBg,
+                            shape = RoundedCornerShape(6.dp),
+                        ) {
+                            Text(
+                                text = String.format(Locale.US, "%.5f, %.5f", centerLat, centerLng),
+                                style = BotanicalMonoStyle,
+                                color = colors.mapCoordText,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            )
+                        }
                     }
                     Button(
                         onClick = {
@@ -360,27 +417,28 @@ fun FullScreenMapPickerDialog(
                         enabled = !isResolvingPin,
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(vertical = 12.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = SmartSaverColors.EmeraldPrimary,
-                            contentColor = Color.White,
+                            containerColor = scheme.primary,
+                            contentColor = scheme.onPrimary,
                         ),
                     ) {
                         if (isResolvingPin) {
                             CircularProgressIndicator(
                                 modifier = Modifier.size(16.dp),
                                 strokeWidth = 2.dp,
-                                color = Color.White,
+                                color = scheme.onPrimary,
                             )
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("Finding address...")
+                            Text("Finding address...", style = MaterialTheme.typography.labelLarge)
                         } else {
                             Icon(
-                                Icons.Rounded.LocationOn,
+                                imageVector = Icons.Rounded.LocationOn,
                                 contentDescription = null,
                                 modifier = Modifier.size(18.dp),
                             )
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Confirm pin location")
+                            Text("Confirm pin location", style = MaterialTheme.typography.labelLarge)
                         }
                     }
                 }
@@ -391,20 +449,32 @@ fun FullScreenMapPickerDialog(
 
 @Composable
 private fun CenterPinOverlay(modifier: Modifier = Modifier) {
+    val scheme = MaterialTheme.colorScheme
     Box(modifier = modifier, contentAlignment = Alignment.Center) {
         Box(
             modifier = Modifier
-                .size(width = 14.dp, height = 6.dp)
+                .size(width = 16.dp, height = 7.dp)
                 .background(Color.Black.copy(alpha = 0.28f), CircleShape),
         )
-        Icon(
-            imageVector = Icons.Rounded.LocationOn,
-            contentDescription = "Selected pin position",
-            tint = SmartSaverColors.EmeraldPrimary,
+        Box(
             modifier = Modifier
                 .size(44.dp)
                 .offset(y = (-20).dp),
-        )
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.LocationOn,
+                contentDescription = "Selected pin position",
+                tint = scheme.primary,
+                modifier = Modifier.size(44.dp),
+            )
+            Box(
+                modifier = Modifier
+                    .size(10.dp)
+                    .offset(y = (-5).dp)
+                    .background(scheme.onPrimary, CircleShape),
+            )
+        }
     }
 }
 
@@ -414,6 +484,7 @@ private fun OpenFreeMapWebView(
     initialLat: Double,
     initialLng: Double,
     initialZoom: Int,
+    isDark: Boolean,
     allowParentScrollInterception: Boolean,
     modifier: Modifier = Modifier,
     onWebViewReady: (WebView) -> Unit,
@@ -487,7 +558,7 @@ private fun OpenFreeMapWebView(
 
                 loadDataWithBaseURL(
                     "https://smartsaver.local/",
-                    buildOpenFreeMapHtml(initialLat, initialLng, initialZoom),
+                    buildOpenFreeMapHtml(initialLat, initialLng, initialZoom, isDark),
                     "text/html",
                     "UTF-8",
                     null,
@@ -539,9 +610,17 @@ private fun distanceMeters(lat1: Double, lng1: Double, lat2: Double, lng2: Doubl
     return 2 * r * kotlin.math.atan2(kotlin.math.sqrt(a), kotlin.math.sqrt(1 - a))
 }
 
-private fun buildOpenFreeMapHtml(lat: Double, lng: Double, zoom: Int): String {
+private fun buildOpenFreeMapHtml(lat: Double, lng: Double, zoom: Int, isDark: Boolean): String {
     val latStr = String.format(Locale.US, "%.6f", lat)
     val lngStr = String.format(Locale.US, "%.6f", lng)
+    val bgHex = if (isDark) "#262B27" else "#D9E6DB"
+    val fgHex = if (isDark) "#DFE4DE" else "#171D19"
+    val attribBg = if (isDark) "rgba(23,29,25,0.82)" else "rgba(255,255,255,0.82)"
+    val styleUrl = if (isDark) {
+        "https://tiles.openfreemap.org/styles/dark"
+    } else {
+        "https://tiles.openfreemap.org/styles/liberty"
+    }
     return """
         <!doctype html>
         <html>
@@ -550,11 +629,12 @@ private fun buildOpenFreeMapHtml(lat: Double, lng: Double, zoom: Int): String {
           <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
           <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" />
           <style>
-            html, body, #map { margin: 0; padding: 0; width: 100%; height: 100%; background: #f3f4f6; }
-            .maplibregl-ctrl-attrib { font-size: 9px !important; background: rgba(255,255,255,0.78) !important; }
+            html, body, #map { margin: 0; padding: 0; width: 100%; height: 100%; background: $bgHex; }
+            .maplibregl-ctrl-attrib { font-size: 9px !important; background: $attribBg !important; color: $fgHex !important; }
+            .maplibregl-ctrl-attrib a { color: $fgHex !important; }
             .fallback {
               position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
-              font-family: sans-serif; color: #334155; font-size: 13px; text-align: center; padding: 16px;
+              font-family: sans-serif; color: $fgHex; font-size: 13px; text-align: center; padding: 16px;
             }
           </style>
         </head>
@@ -567,9 +647,10 @@ private fun buildOpenFreeMapHtml(lat: Double, lng: Double, zoom: Int): String {
                 document.getElementById('map').innerHTML = '<div class="fallback">Map unavailable offline. Use search or GPS.</div>';
                 return;
               }
+              var currentStyle = '$styleUrl';
               var map = new maplibregl.Map({
                 container: 'map',
-                style: 'https://tiles.openfreemap.org/styles/liberty',
+                style: currentStyle,
                 center: [$lngStr, $latStr],
                 zoom: $zoom,
                 attributionControl: false
@@ -602,6 +683,13 @@ private fun buildOpenFreeMapHtml(lat: Double, lng: Double, zoom: Int): String {
                 if (dLat > 0.0002 || dLng > 0.0002) {
                   map.flyTo({ center: [newLng, newLat], zoom: newZoom || map.getZoom(), essential: true });
                 }
+              };
+              window.__ssSetStyle = function(nextStyle, dark) {
+                if (nextStyle && nextStyle !== currentStyle) {
+                  currentStyle = nextStyle;
+                  map.setStyle(nextStyle);
+                }
+                document.getElementById('map').style.background = dark ? '#262B27' : '#D9E6DB';
               };
             })();
           </script>
