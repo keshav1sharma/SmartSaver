@@ -569,4 +569,44 @@ class ZeptoConnectorTest {
             }
         """.trimIndent()
     }
+
+    @Test
+    fun searchForwardsWebOriginCookiesAndFullCompatibleComponents() = runRealTimeTest {
+        var sentCookie: String? = null
+        var sentComponents: String? = null
+        var sentDeviceId: String? = null
+        val engine = MockEngine { request ->
+            sentCookie = request.headers[HttpHeaders.Cookie]
+            sentComponents = request.headers["compatible_components"]
+            sentDeviceId = request.headers["device_id"]
+            respond(
+                content = """{"layout":[]}""",
+                status = HttpStatusCode.OK,
+                headers = jsonHeaders(),
+            )
+        }
+
+        // Return cookies ONLY for https://www.zepto.com, simulating real CookieManager domain scoping.
+        val domainScopedBridge = object : CookieBridge {
+            override suspend fun getCookieHeader(url: String): String? =
+                if (url.startsWith("https://www.zepto.com")) {
+                    "aws-waf-token=waf-123; XSRF-TOKEN=xsrf-9; ssi={\"storeId\":\"s1\"}"
+                } else {
+                    null
+                }
+            override suspend fun persistSetCookies(url: String, setCookieHeaders: List<String>) {}
+            override suspend fun snapshot(origin: String): String = ""
+        }
+
+        val gate = ProviderSessionGate(WarmSlots(2), FakeWarmer())
+        val client = ProviderHttpClient(zeptoConfig(), HttpClient(engine), domainScopedBridge)
+        val connector = ZeptoConnector(client, domainScopedBridge, gate)
+
+        connector.search("milk", StoreContext(PlatformId.ZEPTO, pin.addressId, darkStoreId = "s1"), pin)
+
+        assertTrue(sentCookie?.contains("aws-waf-token=waf-123") == true)
+        assertTrue(sentComponents?.contains("SEARCH_PRODUCT_GRID_V2") == true)
+        assertTrue(sentComponents?.contains("SUPER_SAVER:1") == true)
+        assertTrue(Regex("^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$").matches(sentDeviceId.orEmpty()))
+    }
 }

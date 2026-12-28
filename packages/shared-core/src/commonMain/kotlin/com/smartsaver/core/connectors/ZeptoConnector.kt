@@ -43,9 +43,9 @@ class ZeptoConnector(
     private val cookieBridge: CookieBridge,
     private val sessionGate: ProviderSessionGate,
     private val json: Json = Json { ignoreUnknownKeys = true },
-    private val deviceIdFallback: String = "smartsaver-device",
-    private val sessionIdFallback: String = "smartsaver-session",
-    private val requestIdProvider: () -> String = { "req-${Random.nextLong(100_000L, 999_999L)}" },
+    private val deviceIdFallback: String = generatePseudoUuid(),
+    private val sessionIdFallback: String = generatePseudoUuid(),
+    private val requestIdProvider: () -> String = { generatePseudoUuid() },
     private val nowMs: () -> Long = { Clock.System.now().toEpochMilliseconds() },
     private val onSignOutCallback: (suspend () -> Unit)? = null,
     private val challengeRecovery: ChallengeRecovery? = null,
@@ -96,7 +96,7 @@ class ZeptoConnector(
             val pageHeaders = buildMap {
                 putAll(baseHeaders())
                 putAll(sessionHeaders)
-                put("compatible_components", COMPATIBLE_COMPONENTS)
+                put("compatible_components", COMPATIBLE_COMPONENTS_GET_PAGE)
                 if (primaryStoreId != null) {
                     put("storeId", primaryStoreId)
                     put("store_id", primaryStoreId)
@@ -115,8 +115,6 @@ class ZeptoConnector(
                 )
                 if (webPage != null && webPage.statusCode == 200) {
                     parseJsonObject(webPage.body)
-                } else if (webPage != null) {
-                    JsonObject(emptyMap())
                 } else {
                     val pageResp = httpClient.get(
                         url = pageUrl,
@@ -124,7 +122,7 @@ class ZeptoConnector(
                             buildMap {
                                 putAll(baseHeaders(cfg))
                                 putAll(sessionHeaders)
-                                put("compatible_components", COMPATIBLE_COMPONENTS)
+                                put("compatible_components", COMPATIBLE_COMPONENTS_GET_PAGE)
                                 if (primaryStoreId != null) {
                                     put("storeId", primaryStoreId)
                                     put("store_id", primaryStoreId)
@@ -186,11 +184,14 @@ class ZeptoConnector(
         ) {
             val maxPages = readIntKnob("searchPageCount", DEFAULT_SEARCH_PAGE_COUNT)
             var cookieHeader = cookieBridge.getCookieHeader(WEB_ORIGIN)
-            var storeIdsHeader = context.providerMetadata["store_ids"]
+            var storeIdsHeader = (context.providerMetadata["store_ids"]
                 ?: extractStoreIdsFromCookie(cookieHeader)
-                ?: context.darkStoreId.orEmpty()
-            var primaryStoreId = context.darkStoreId
-                ?: storeIdsHeader.split(',').firstOrNull()?.takeIf { it.isNotBlank() }
+                ?: context.darkStoreId.orEmpty())
+                .takeUnless { it.startsWith("zepto-ds-") }
+                .orEmpty()
+            var primaryStoreId = (context.darkStoreId
+                ?: storeIdsHeader.split(',').firstOrNull()?.takeIf { it.isNotBlank() })
+                ?.takeUnless { it.startsWith("zepto-ds-") }
                 .orEmpty()
 
             var sessionHeaders = buildSessionHeaders(cookieHeader)
@@ -239,7 +240,7 @@ class ZeptoConnector(
                     putAll(sessionHeaders)
                     put("Content-Type", "application/json")
                     put("X-WITHOUT-BEARER", "true")
-                    put("compatible_components", COMPATIBLE_COMPONENTS)
+                    put("compatible_components", COMPATIBLE_COMPONENTS_SEARCH)
                     if (primaryStoreId.isNotEmpty()) put("storeId", primaryStoreId)
                     if (storeIdsHeader.isNotEmpty()) put("store_ids", storeIdsHeader)
                 }
@@ -266,7 +267,7 @@ class ZeptoConnector(
                                     putAll(sessionHeaders)
                                     put("Content-Type", "application/json")
                                     put("X-WITHOUT-BEARER", "true")
-                                    put("compatible_components", COMPATIBLE_COMPONENTS)
+                                    put("compatible_components", COMPATIBLE_COMPONENTS_SEARCH)
                                     if (primaryStoreId.isNotEmpty()) put("storeId", primaryStoreId)
                                     if (storeIdsHeader.isNotEmpty()) put("store_ids", storeIdsHeader)
                                 }
@@ -339,7 +340,7 @@ class ZeptoConnector(
                                 putAll(baseHeaders(cfg))
                                 putAll(sessionHeaders)
                                 put("Content-Type", "application/json")
-                                put("compatible_components", COMPATIBLE_COMPONENTS)
+                                put("compatible_components", COMPATIBLE_COMPONENTS_BILLING)
                                 put("isPass", isPass.toString())
                                 if (primaryStoreId.isNotEmpty()) put("storeId", primaryStoreId)
                                 if (storeIdsHeader.isNotEmpty()) put("store_ids", storeIdsHeader)
@@ -451,6 +452,10 @@ class ZeptoConnector(
         val xsrfToken = extractCookieValue(cookieHeader, "XSRF-TOKEN")
 
         return buildMap {
+            if (!cookieHeader.isNullOrBlank()) {
+                // Forward www.zepto.com cookies (including aws-waf-token & XSRF-TOKEN) to bff-gateway.
+                put("Cookie", cookieHeader)
+            }
             put("deviceId", deviceId)
             put("device_id", deviceId)
             put("sessionId", sessionId)
@@ -802,10 +807,21 @@ class ZeptoConnector(
         const val LOCAL_STORAGE_CART_KEY = "zepto_cart"
         const val MIN_APP_VERSION = "18.3.0"
 
-        private const val COMPATIBLE_COMPONENTS =
-            "CONVENIENCE_FEE,RAIN_FEE,COUPONS,PASS,ZEPTO_CASH"
+        private const val COMPATIBLE_COMPONENTS_SEARCH =
+            "CONVENIENCE_FEE,RAIN_FEE,EXTERNAL_COUPONS,STANDSTILL,BUNDLE,MULTI_SELLER_ENABLED,PIP_V1,ROLLUPS,SCHEDULED_DELIVERY,SAMPLING_ENABLED,ETA_NORMAL_WITH_149_DELIVERY,ETA_NORMAL_WITH_199_DELIVERY,HOMEPAGE_V2,NEW_ETA_BANNER,VERTICAL_FEED_PRODUCT_GRID,AUTOSUGGESTION_PAGE_ENABLED,AUTOSUGGESTION_PIP,AUTOSUGGESTION_AD_PIP,BOTTOM_NAV_FULL_ICON,COUPON_WIDGET_CART_REVAMP,DELIVERY_UPSELLING_WIDGET,MARKETPLACE_CATEGORY_GRID,NO_PLATFORM_CHECK_ENABLED_V2,SUPER_SAVER:1,SUPERSTORE_V1,PROMO_CASH:0,24X7_ENABLED_V1,TABBED_CAROUSEL_V2,HP_V4_FEED,WIDGET_BASED_ETA,PC_REVAMP_1,NO_COST_EMI_V1,PRE_SEARCH,ITEMISATION_ENABLED,ZEPTO_PASS,ZEPTO_PASS:5,BACHAT_FOR_ALL,SAMPLING_UPSELL_CAMPAIGN,DISCOUNTED_ADDONS_ENABLED,UPSELL_COUPON_SS:0,ENABLE_FLOATING_CART_BUTTON,NEW_ROLLUPS_ENABLED,RERANKING_QCL_RELATED_PRODUCTS,PLP_ON_SEARCH,PAAN_BANNER_WIDGETIZED,ROLLUPS_UOM,DYNAMIC_FILTERS,PHARMA_ENABLED,AUTOSUGGESTION_RECIPE_PIP,SEARCH_FILTERS_V1,QUERY_DESCRIPTION_WIDGET,MEDS_WITH_SIMILAR_SALT_WIDGET,SEARCH_RELOOK,FILTER_ATTRIBUTES,LMS_BROWSE,SEARCH_PRODUCT_GRID_V2,FASHION_REVAMP,L3_UNDERSTANDING_LAYOUT,NEW_FEE_STRUCTURE,NEW_BILL_INFO,RE_PROMISE_ETA_ORDER_SCREEN_ENABLED,MANUALLY_APPLIED_DELIVERY_FEE_RECEIVABLE,MARKETPLACE_REPLACEMENT,ZEPTO_PASS_RENEWAL,CART_REDESIGN_ENABLED,SHIPMENT_WIDGETIZATION_ENABLED,GIFT_CARD,SCLP_ADD_MONEY,GIFTING_ENABLED,OFSE,SWAP_AND_SAVE_ON_CART,WIDGET_RESTRUCTURE,PRICING_CAMPAIGN_ID,TABBED_CAROUSEL_V3,CART_LMS:2,SIZE_EXCHANGE_ENABLED,SAMPLING_V3,HYBRID_CAMPAIGN,"
+        private const val COMPATIBLE_COMPONENTS_GET_PAGE =
+            "EXTERNAL_COUPONS,BUNDLE,MULTI_SELLER_ENABLED,ROLLUPS,SCHEDULED_DELIVERY,HOMEPAGE_V2,NEW_ETA_BANNER,VERTICAL_FEED_PRODUCT_GRID,AUTOSUGGESTION_PAGE_ENABLED,AUTOSUGGESTION_PIP,AUTOSUGGESTION_AD_PIP,BOTTOM_NAV_FULL_ICON,COUPON_WIDGET_CART_REVAMP,DELIVERY_UPSELLING_WIDGET,MARKETPLACE_CATEGORY_GRID,NO_PLATFORM_CHECK_ENABLED_V2,SUPER_SAVER:1,SUPERSTORE_V1,PROMO_CASH:0,24X7_ENABLED_V1,TABBED_CAROUSEL_V2,HP_V4_FEED,WIDGET_BASED_ETA,PC_REVAMP_1,NO_COST_EMI_V1,PRE_SEARCH,ITEMISATION_ENABLED,ZEPTO_PASS:5,BACHAT_FOR_ALL,SAMPLING_UPSELL_CAMPAIGN,DISCOUNTED_ADDONS_ENABLED,UPSELL_COUPON_SS:0,ENABLE_FLOATING_CART_BUTTON,FASHION_REVAMP,WIDGET_RESTRUCTURE,MULTITAB_V2,NEW_BILL_INFO,RE_PROMISE_ETA_ORDER_SCREEN_ENABLED,MANUALLY_APPLIED_DELIVERY_FEE_RECEIVABLE,CART_REDESIGN_ENABLED,SHIPMENT_WIDGETIZATION_ENABLED,GIFT_CARD,SCLP_ADD_MONEY,GIFTING_ENABLED,OFSE,SWAP_AND_SAVE_ON_CART,PRICING_CAMPAIGN_ID,TABBED_CAROUSEL_V3,CART_LMS:2,SIZE_EXCHANGE_ENABLED,SAMPLING_V3,HYBRID_CAMPAIGN,"
+        private const val COMPATIBLE_COMPONENTS_BILLING =
+            "CONVENIENCE_FEE,RAIN_FEE,EXTERNAL_COUPONS,STANDSTILL,BUNDLE,MULTI_SELLER_ENABLED,PIP_V1,ETA_NORMAL_WITH_149_DELIVERY,ETA_NORMAL_WITH_199_DELIVERY,SAMPLING_ENABLED,COUPON_WIDGET_CART_REVAMP,DELIVERY_UPSELLING_WIDGET,OOS_RECOMMENDATIONS,GIFT_CARD,PROMO_CASH:0,PHARMACY_ENABLED,SUPER_SAVER:1,OFSE,PC_REVAMP_1,ENABLE_FLOATING_CART_BUTTON,SAMPLING_V3,HYBRID_CAMPAIGN,NEW_FEE_STRUCTURE,NEW_BILL_INFO,RE_PROMISE_ETA_ORDER_SCREEN_ENABLED,SUPERSTORE_V1,MANUALLY_APPLIED_DELIVERY_FEE_RECEIVABLE,MARKETPLACE_REPLACEMENT,ZEPTO_PASS,ZEPTO_PASS:5,ZEPTO_PASS_RENEWAL,CART_REDESIGN_ENABLED,SHIPMENT_WIDGETIZATION_ENABLED,TABBED_CAROUSEL_V2,24X7_ENABLED_V1,HOMEPAGE_V2,NO_PLATFORM_CHECK_ENABLED_V2,HP_V4_FEED,SCLP_ADD_MONEY,GIFTING_ENABLED,WIDGET_BASED_ETA,NEW_ETA_BANNER,NO_COST_EMI_V1,ITEMISATION_ENABLED,SWAP_AND_SAVE_ON_CART,WIDGET_RESTRUCTURE,PRICING_CAMPAIGN_ID,BACHAT_FOR_ALL,TABBED_CAROUSEL_V3,CART_LMS:2,SAMPLING_UPSELL_CAMPAIGN,DISCOUNTED_ADDONS_ENABLED,UPSELL_COUPON_SS:0,SIZE_EXCHANGE_ENABLED,"
         private const val DEFAULT_SEARCH_PAGE_COUNT = 5
         private const val DEFAULT_BILLING_MAX_ATTEMPTS = 5
+
+        private fun generatePseudoUuid(): String {
+            fun hex(len: Int): String = buildString(len) {
+                repeat(len) { append("0123456789abcdef"[Random.nextInt(16)]) }
+            }
+            return "${hex(8)}-${hex(4)}-4${hex(3)}-${"89ab"[Random.nextInt(4)]}${hex(3)}-${hex(12)}"
+        }
     }
 }
 

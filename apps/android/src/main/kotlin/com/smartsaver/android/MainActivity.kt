@@ -216,6 +216,11 @@ private fun SmartSaverRoot(
     }
 
     LaunchedEffect(searchState.demoMode) {
+        if (!searchState.demoMode) {
+            scope.launch {
+                container.liveRuntime.warmLiveStores(container.activePlatformsFor(false))
+            }
+        }
         if (demoModeRef != searchState.demoMode) {
             demoModeRef = searchState.demoMode
             pinViewModel.refreshCurrentPin()
