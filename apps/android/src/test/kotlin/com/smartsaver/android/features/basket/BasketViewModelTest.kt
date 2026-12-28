@@ -223,4 +223,78 @@ class BasketViewModelTest {
         assertEquals(2, plan.legs.size)
         assertTrue(plan.savingsVsBestSinglePaise >= SplitCartOptimizer.DEFAULT_MIN_SAVINGS_FLOOR_PAISE)
     }
+
+    @Test
+    fun provisionalCardsWithSameTitleDoNotShareBasketQuantity() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val scope = TestScope(dispatcher)
+        val pin = IndianLocalities.defaultPin
+        val vm = BasketViewModel(
+            comparisonUseCaseFactory = {
+                BasketComparisonUseCase(
+                    connectors = emptyMap(),
+                    configsByPlatform = StoreCatalog.defaultConfigs,
+                    matchClient = DemoMatchServiceClient(),
+                )
+            },
+            pinProvider = { pin },
+            storeContextsProvider = { emptyMap() },
+            accountPreferencesProvider = { emptyMap() },
+            demoModeProvider = { true },
+            scope = scope,
+        )
+
+        val milk1000 = UnifiedProductCard(
+            canonicalSkuId = null,
+            displayTitle = "Amul Taaza Homogenised Toned Milk",
+            packSummary = "1000 ml",
+            offers = listOf(
+                UnifiedProductOffer(
+                    offer = StoreOffer(
+                        platformId = PlatformId.BBNOW,
+                        catalogId = "bbnow:amul-taaza-1000",
+                        title = "Amul Taaza Homogenised Toned Milk",
+                        packText = "1000 ml",
+                        pricePaise = 7_700L,
+                        mrpPaise = 8_000L,
+                        inStock = true,
+                        cartHandle = ProviderCartHandle.Simple("1000"),
+                    ),
+                    matchType = MatchType.EXACT,
+                ),
+            ),
+        )
+        val milk200 = milk1000.copy(
+            packSummary = "200 ml",
+            offers = listOf(
+                milk1000.offers.first().copy(
+                    offer = milk1000.offers.first().offer.copy(
+                        catalogId = "bbnow:amul-taaza-200",
+                        packText = "200 ml",
+                        pricePaise = 1_700L,
+                    ),
+                ),
+            ),
+        )
+        val milk500 = milk1000.copy(
+            packSummary = "500 ml",
+            offers = listOf(
+                milk1000.offers.first().copy(
+                    offer = milk1000.offers.first().offer.copy(
+                        catalogId = "bbnow:amul-taaza-500",
+                        packText = "500 ml",
+                        pricePaise = 3_100L,
+                    ),
+                ),
+            ),
+        )
+
+        vm.addProduct(milk1000)
+        advanceUntilIdle()
+
+        assertEquals(1, vm.quantityFor(milk1000))
+        assertEquals(0, vm.quantityFor(milk200))
+        assertEquals(0, vm.quantityFor(milk500))
+        assertEquals(1, vm.uiState.value.totalItemCount)
+    }
 }

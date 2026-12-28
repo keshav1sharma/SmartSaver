@@ -50,8 +50,24 @@ class BasketViewModel(
 
     private var compareJob: Job? = null
 
-    fun itemKey(card: UnifiedProductCard): String =
-        card.canonicalSkuId ?: card.displayTitle
+    fun itemKey(card: UnifiedProductCard): String {
+        card.canonicalSkuId?.takeIf { it.isNotBlank() }?.let { return it }
+        val primaryOffer = card.offers
+            .sortedWith(compareBy({ it.offer.platformId.wireName }, { it.offer.catalogId }))
+            .firstOrNull()
+            ?.offer
+        return buildString {
+            append(card.displayTitle.trim().lowercase())
+            append("|")
+            append(card.packSummary.trim().lowercase())
+            if (primaryOffer != null) {
+                append("|")
+                append(primaryOffer.platformId.wireName)
+                append(":")
+                append(primaryOffer.catalogId)
+            }
+        }
+    }
 
     fun quantityFor(card: UnifiedProductCard): Int {
         val key = itemKey(card)

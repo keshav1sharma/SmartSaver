@@ -138,6 +138,7 @@ class LiveStoreRuntime(
             PlatformId.BLINKIT to BlinkitConnector(
                 httpClient = providerClients.getValue(PlatformId.BLINKIT),
                 cookieBridge = cookieBridge,
+                sessionGate = sessionGate,
             ),
             PlatformId.ZEPTO to ZeptoConnector(
                 httpClient = providerClients.getValue(PlatformId.ZEPTO),

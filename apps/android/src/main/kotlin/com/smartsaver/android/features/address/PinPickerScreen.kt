@@ -12,7 +12,6 @@ import android.os.CancellationSignal
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -53,12 +52,12 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -72,8 +71,6 @@ import com.smartsaver.android.ui.theme.BotanicalMonoStyle
 import com.smartsaver.android.ui.theme.SmartSaverTheme
 import com.smartsaver.android.ui.theme.tabularNums
 import com.smartsaver.core.connectors.DeliveryPin
-import com.smartsaver.core.connectors.StoreContext
-import com.smartsaver.core.model.PlatformId
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -95,6 +92,28 @@ fun PinPickerScreen(
     val focusManager = LocalFocusManager.current
     val scheme = MaterialTheme.colorScheme
     val colors = SmartSaverTheme.colors
+    var showFullScreenMap by remember { mutableStateOf(false) }
+
+    fun confirmDroppedPin(lat: Double, lng: Double, closeDialog: Boolean) {
+        scope.launch {
+            viewModel.setLocating(true)
+            val geocoderPin = reverseGeocodeWithAndroidGeocoder(context, lat, lng)
+            val fallbackPin = geocoderPin ?: DeliveryPin(
+                addressId = "pin-${String.format(Locale.US, "%.4f_%.4f", lat, lng)}",
+                label = "Dropped Pin",
+                lat = lat,
+                lng = lng,
+                pincode = "",
+                formattedAddress = String.format(Locale.US, "%.5f, %.5f", lat, lng),
+                city = "Pinned",
+            )
+            viewModel.resolveAndSelectGpsLocation(lat, lng, fallbackPin)
+            if (closeDialog) showFullScreenMap = false
+            focusManager.clearFocus()
+            keyboardController?.hide()
+            onPinConfirmed()
+        }
+    }
 
     fun runGpsDetection() {
         scope.launch {
@@ -106,6 +125,7 @@ fun PinPickerScreen(
             }
             val geocoderPin = reverseGeocodeWithAndroidGeocoder(context, location.latitude, location.longitude)
             viewModel.resolveAndSelectGpsLocation(location.latitude, location.longitude, geocoderPin)
+            showFullScreenMap = false
             focusManager.clearFocus()
             keyboardController?.hide()
             onPinConfirmed()
@@ -236,11 +256,14 @@ fun PinPickerScreen(
                 }
             }
 
-            // OpenFreeMap Preview Card
+            // Interactive OpenFreeMap Picker Card
             item {
-                OpenFreeMapPreviewCard(
+                InteractiveMapCard(
                     pin = state.selectedPin,
-                    storeContexts = state.storeContexts,
+                    storeCount = state.storeContexts.size,
+                    isResolvingPin = state.isLocating,
+                    onDropPin = { lat, lng -> confirmDroppedPin(lat, lng, closeDialog = false) },
+                    onExpandMap = { showFullScreenMap = true },
                 )
             }
 
@@ -252,7 +275,7 @@ fun PinPickerScreen(
                     modifier = Modifier.fillMaxWidth(),
                     placeholder = {
                         Text(
-                            text = "Search area or pincode",
+                            text = "Search PG, area, or pincode",
                             style = MaterialTheme.typography.bodyMedium,
                             color = scheme.onSurfaceVariant,
                             maxLines = 1,
@@ -475,6 +498,16 @@ fun PinPickerScreen(
             }
         }
     }
+
+    if (showFullScreenMap) {
+        FullScreenMapPickerDialog(
+            initialPin = state.selectedPin,
+            isResolvingPin = state.isLocating,
+            onDismiss = { showFullScreenMap = false },
+            onRequestGpsRecenter = ::triggerGpsClick,
+            onConfirmPin = { lat, lng -> confirmDroppedPin(lat, lng, closeDialog = true) },
+        )
+    }
 }
 
 @Composable
@@ -518,126 +551,6 @@ private fun SelectedPinBanner(pin: DeliveryPin) {
                     color = colors.pinHeroContent.copy(alpha = 0.9f),
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun OpenFreeMapPreviewCard(
-    pin: DeliveryPin,
-    storeContexts: Map<PlatformId, StoreContext>,
-) {
-    val scheme = MaterialTheme.colorScheme
-    val colors = SmartSaverTheme.colors
-
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        color = colors.cardSurface,
-        shape = RoundedCornerShape(20.dp),
-        border = BorderStroke(1.dp, scheme.outlineVariant),
-        shadowElevation = if (colors.isDark) 0.dp else 1.dp,
-    ) {
-        Column {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(144.dp)
-                    .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
-                    .background(colors.mapBackground),
-            ) {
-                val pinDotColor = scheme.primary
-                val pinCenterColor = if (colors.isDark) scheme.onPrimary else colors.cardSurface
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    for (i in 1..3) {
-                        val y = size.height * i / 4f
-                        drawLine(colors.mapGrid, Offset(0f, y), Offset(size.width, y), strokeWidth = 2f)
-                    }
-                    for (i in 1..4) {
-                        val x = size.width * i / 5f
-                        drawLine(colors.mapGrid, Offset(x, 0f), Offset(x, size.height), strokeWidth = 2f)
-                    }
-                    drawLine(
-                        color = colors.mapRoad,
-                        start = Offset(0f, size.height * 0.72f),
-                        end = Offset(size.width, size.height * 0.25f),
-                        strokeWidth = 14f,
-                        cap = StrokeCap.Round,
-                    )
-                    drawLine(
-                        color = colors.mapRoad,
-                        start = Offset(size.width * 0.23f, 0f),
-                        end = Offset(size.width * 0.65f, size.height),
-                        strokeWidth = 10f,
-                        cap = StrokeCap.Round,
-                    )
-                    drawCircle(
-                        color = pinDotColor.copy(alpha = if (colors.isDark) 0.22f else 0.18f),
-                        radius = 44f,
-                        center = center,
-                    )
-                    drawCircle(
-                        color = pinDotColor,
-                        radius = 16f,
-                        center = center,
-                    )
-                    drawCircle(
-                        color = pinCenterColor,
-                        radius = 6f,
-                        center = center,
-                    )
-                }
-
-                Surface(
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(10.dp),
-                    color = colors.cardSurface,
-                    border = BorderStroke(1.dp, scheme.outlineVariant),
-                    shape = RoundedCornerShape(6.dp),
-                ) {
-                    Text(
-                        text = "OpenFreeMap preview",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = scheme.onSurface,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                    )
-                }
-
-                Surface(
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(10.dp),
-                    color = colors.mapCoordBg,
-                    shape = RoundedCornerShape(6.dp),
-                ) {
-                    val coords = String.format(Locale.US, "%.4f, %.4f", pin.lat, pin.lng)
-                    Text(
-                        text = coords,
-                        style = BotanicalMonoStyle,
-                        color = colors.mapCoordText,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                    )
-                }
-            }
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "${storeContexts.size.coerceAtLeast(4)} dark stores active nearby",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = scheme.onSurfaceVariant,
-                )
-                Text(
-                    text = pin.city,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = scheme.primary,
                 )
             }
         }

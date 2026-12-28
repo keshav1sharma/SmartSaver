@@ -426,6 +426,60 @@ class BlinkitConnectorTest {
         assertEquals("https://cdn.grofers.com/example-milk.png", first.imageUrl)
     }
 
+    @Test
+    fun syncCheckoutCartGroupsDuplicateItemsAndUsesImageUrl() = runTest {
+        var capturedBody = ""
+        val engine = MockEngine { request ->
+            capturedBody = request.body.toByteArray().decodeToString()
+            respond(
+                content = """{"data":{"shared_cart_id":"sc-9","deferred_deeplink":"https://link.blinkit.com/sc-9"}}""",
+                status = HttpStatusCode.OK,
+                headers = jsonHeaders(),
+            )
+        }
+        val bridge = FakeCookieBridge(cookieHeader = "gr_1_deviceId=dev-9")
+        val client = ProviderHttpClient(blinkitConfig(), HttpClient(engine), bridge)
+        val connector = BlinkitConnector(client, bridge)
+        val items = listOf(
+            DesiredCartItem(
+                catalogId = "19512",
+                title = "Amul Taaza Toned Milk",
+                quantity = 1,
+                unitPricePaise = 2750L,
+                mrpPaise = 2800L,
+                cartHandle = ProviderCartHandle.Simple("19512"),
+                imageUrl = "https://cdn.grofers.com/amul.png",
+            ),
+            DesiredCartItem(
+                catalogId = "19512",
+                title = "Amul Taaza Toned Milk",
+                quantity = 2,
+                unitPricePaise = 2750L,
+                mrpPaise = 2800L,
+                cartHandle = ProviderCartHandle.Simple("19512"),
+                imageUrl = "https://cdn.grofers.com/amul.png",
+            ),
+        )
+
+        val result = connector.syncCheckoutCart(
+            items = items,
+            policy = PreExistingCartPolicy.UNTOUCHED,
+            ledger = null,
+            context = StoreContext(PlatformId.BLINKIT, pin.addressId),
+            pin = pin,
+        )
+
+        assertTrue(result.synced)
+        assertEquals("https://link.blinkit.com/sc-9", result.shareCartUrl)
+        val bodyObj = Json.parseToJsonElement(capturedBody).jsonObject
+        assertEquals(3, bodyObj["total_items"]!!.jsonPrimitive.content.toInt())
+        assertEquals(84, bodyObj["cart_value"]!!.jsonPrimitive.content.toInt())
+        val line = bodyObj["items"]!!.jsonArray.single().jsonObject
+        assertEquals("19512", line["product_id"]!!.jsonPrimitive.content)
+        assertEquals(3, line["quantity"]!!.jsonPrimitive.content.toInt())
+        assertEquals("https://cdn.grofers.com/amul.png", line["image_url"]!!.jsonPrimitive.content)
+    }
+
     companion object {
         private val SEARCH_FIXTURE = """
             {
