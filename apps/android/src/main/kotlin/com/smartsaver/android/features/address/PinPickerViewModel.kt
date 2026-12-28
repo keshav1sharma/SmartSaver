@@ -16,8 +16,10 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.util.UUID
@@ -69,20 +71,24 @@ class PinPickerViewModel(
         refreshStoreContexts(initialPin)
         scope.launch {
             queryFlow
-                .debounce(debounceMs)
+                .map { it.trim() }
                 .distinctUntilChanged()
-                .collect { query ->
+                .debounce(debounceMs)
+                .collectLatest { query ->
                     runAutocomplete(query)
                 }
         }
     }
 
     fun onQueryChanged(query: String) {
+        val trimmed = query.trim()
         _uiState.update { state ->
-            val token = if (query.isBlank()) UUID.randomUUID().toString() else state.sessionToken
+            val token = if (trimmed.isEmpty()) UUID.randomUUID().toString() else state.sessionToken
             state.copy(
                 query = query,
                 sessionToken = token,
+                suggestions = if (trimmed.length < MIN_QUERY_LENGTH) emptyList() else state.suggestions,
+                isSearching = if (trimmed.length < MIN_QUERY_LENGTH) false else state.isSearching,
                 hasSearchedQuery = false,
                 locationError = null,
             )
@@ -136,12 +142,31 @@ class PinPickerViewModel(
         refreshStoreContexts(_uiState.value.selectedPin)
     }
 
-    fun selectSuggestion(suggestion: PlaceSuggestion) {
-        selectPin(suggestion.resolvedPin)
+    fun selectSuggestion(suggestion: PlaceSuggestion, onResolved: () -> Unit = {}) {
+        if (!suggestion.needsDetailsLookup) {
+            selectPin(suggestion.resolvedPin)
+            onResolved()
+            return
+        }
+        scope.launch {
+            _uiState.update { it.copy(isSearching = true, locationError = null) }
+            val resolved = runCatching { placesClient.resolveSuggestion(suggestion) }.getOrNull()
+            if (resolved != null && (resolved.lat != 0.0 || resolved.lng != 0.0)) {
+                selectPin(resolved)
+                onResolved()
+            } else {
+                _uiState.update {
+                    it.copy(
+                        isSearching = false,
+                        locationError = "Could not load coordinates for that place. Try another suggestion.",
+                    )
+                }
+            }
+        }
     }
 
     private suspend fun runAutocomplete(query: String) {
-        if (query.isBlank()) {
+        if (query.length < MIN_QUERY_LENGTH) {
             _uiState.update { it.copy(suggestions = emptyList(), isSearching = false, hasSearchedQuery = false) }
             return
         }
@@ -178,6 +203,7 @@ class PinPickerViewModel(
     }
 
     companion object {
-        const val DEFAULT_DEBOUNCE_MS = 400L
+        const val DEFAULT_DEBOUNCE_MS = 500L
+        const val MIN_QUERY_LENGTH = 3
     }
 }

@@ -3,6 +3,8 @@ package com.smartsaver.android.features.address
 import com.smartsaver.android.data.DemoCatalogConnector
 import com.smartsaver.android.data.IndianLocalities
 import com.smartsaver.android.data.LocalPlacesAutocompleteClient
+import com.smartsaver.android.data.PlaceSuggestion
+import com.smartsaver.android.data.PlacesAutocompleteClient
 import com.smartsaver.core.model.PlatformId
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -10,6 +12,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
@@ -66,5 +69,43 @@ class PinPickerViewModelTest {
         assertEquals(1, vm.uiState.value.suggestions.size)
         assertEquals("400050", vm.uiState.value.suggestions.first().resolvedPin.pincode)
         assertEquals(sessionToken, vm.uiState.value.suggestions.first().sessionToken)
+    }
+
+    @Test
+    fun autocompleteSkipsShortQueriesAndDedupesTrailingWhitespace() = runTest {
+        val calls = AtomicInteger(0)
+        val countingClient = object : PlacesAutocompleteClient {
+            override suspend fun autocomplete(query: String, sessionToken: String): List<PlaceSuggestion> {
+                calls.incrementAndGet()
+                return LocalPlacesAutocompleteClient().autocomplete(query, sessionToken)
+            }
+        }
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val scope = TestScope(dispatcher)
+        val vm = PinPickerViewModel(
+            placesClient = countingClient,
+            connectors = emptyMap(),
+            scope = scope,
+            debounceMs = 500L,
+        )
+        advanceUntilIdle()
+
+        vm.onQueryChanged("ba")
+        advanceTimeBy(600L)
+        advanceUntilIdle()
+        assertEquals(0, calls.get())
+
+        vm.onQueryChanged("ban")
+        advanceTimeBy(550L)
+        advanceUntilIdle()
+        assertEquals(1, calls.get())
+
+        vm.onQueryChanged("ban   ")
+        advanceTimeBy(600L)
+        advanceUntilIdle()
+        assertEquals(1, calls.get())
+
+        vm.onQueryChanged("")
+        assertTrue(vm.uiState.value.suggestions.isEmpty())
     }
 }

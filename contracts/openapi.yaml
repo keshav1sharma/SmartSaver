@@ -242,6 +242,98 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /v1/places/autocomplete:
+    get:
+      tags:
+      - places
+      summary: Places Autocomplete
+      operationId: places_autocomplete_v1_places_autocomplete_get
+      parameters:
+      - name: q
+        in: query
+        required: true
+        schema:
+          type: string
+          minLength: 3
+          maxLength: 128
+          title: Q
+      - name: lat
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: number
+            maximum: 90.0
+            minimum: -90.0
+          - type: 'null'
+          title: Lat
+      - name: lng
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: number
+            maximum: 180.0
+            minimum: -180.0
+          - type: 'null'
+          title: Lng
+      - name: x-correlation-id
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Correlation-Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlacesAutocompleteResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /v1/places/details:
+    get:
+      tags:
+      - places
+      summary: Place Details
+      operationId: place_details_v1_places_details_get
+      parameters:
+      - name: place_id
+        in: query
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 256
+          title: Place Id
+      - name: x-correlation-id
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Correlation-Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlaceDetailsResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /healthz:
     get:
       tags:
@@ -467,6 +559,106 @@ components:
       required:
       - items
       title: MatchResolveResponse
+    PlaceDetailsResponse:
+      properties:
+        place_id:
+          type: string
+          title: Place Id
+        label:
+          type: string
+          title: Label
+        formatted_address:
+          type: string
+          title: Formatted Address
+        city:
+          type: string
+          title: City
+        pincode:
+          type: string
+          title: Pincode
+          default: ''
+        lat:
+          type: number
+          title: Lat
+        lng:
+          type: number
+          title: Lng
+      additionalProperties: false
+      type: object
+      required:
+      - place_id
+      - label
+      - formatted_address
+      - city
+      - lat
+      - lng
+      title: PlaceDetailsResponse
+    PlaceSuggestion:
+      properties:
+        place_id:
+          type: string
+          title: Place Id
+        primary_text:
+          type: string
+          title: Primary Text
+        secondary_text:
+          type: string
+          title: Secondary Text
+        formatted_address:
+          type: string
+          title: Formatted Address
+        city:
+          type: string
+          title: City
+        pincode:
+          type: string
+          title: Pincode
+          default: ''
+        lat:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Lat
+        lng:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Lng
+        needs_details_lookup:
+          type: boolean
+          title: Needs Details Lookup
+          default: false
+      additionalProperties: false
+      type: object
+      required:
+      - place_id
+      - primary_text
+      - secondary_text
+      - formatted_address
+      - city
+      title: PlaceSuggestion
+    PlacesAutocompleteResponse:
+      properties:
+        predictions:
+          items:
+            $ref: '#/components/schemas/PlaceSuggestion'
+          type: array
+          title: Predictions
+        source:
+          type: string
+          enum:
+          - ola_maps
+          - unavailable
+          title: Source
+        cached:
+          type: boolean
+          title: Cached
+          default: false
+      additionalProperties: false
+      type: object
+      required:
+      - source
+      title: PlacesAutocompleteResponse
     ProviderConfigPayload:
       properties:
         schema_version:

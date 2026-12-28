@@ -187,6 +187,10 @@ private fun SmartSaverRoot(
         container.refreshRemoteConfigs()
     }
 
+    LaunchedEffect(pinState.selectedPin) {
+        container.updatePlacesBias(pinState.selectedPin)
+    }
+
     LaunchedEffect(searchState.demoMode) {
         if (demoModeRef != searchState.demoMode) {
             demoModeRef = searchState.demoMode

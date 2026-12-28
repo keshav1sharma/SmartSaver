@@ -217,7 +217,7 @@ fun PinPickerScreen(
                 modifier = Modifier.fillMaxWidth(),
                 placeholder = {
                     Text(
-                        text = "Search area or pincode",
+                        text = "Search PG, building, area, or pincode",
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -259,8 +259,7 @@ fun PinPickerScreen(
                         .clickable {
                             focusManager.clearFocus()
                             keyboardController?.hide()
-                            viewModel.selectSuggestion(suggestion)
-                            onPinConfirmed()
+                            viewModel.selectSuggestion(suggestion, onResolved = onPinConfirmed)
                         },
                     color = SmartSaverColors.SurfaceWhite,
                     shape = RoundedCornerShape(12.dp),
@@ -283,7 +282,7 @@ fun PinPickerScreen(
                     }
                 }
             }
-        } else if (state.hasSearchedQuery && !state.isSearching && state.query.trim().length >= 2) {
+        } else if (state.hasSearchedQuery && !state.isSearching && state.query.trim().length >= PinPickerViewModel.MIN_QUERY_LENGTH) {
             item {
                 Text(
                     text = "No matching localities found — try a neighborhood name or 6-digit pincode.",

@@ -60,8 +60,19 @@ class AppContainer(context: Context) {
         followRedirects = true
     }
 
+    @Volatile
+    private var placesBiasLocation: Pair<Double, Double>? = null
+
+    fun updatePlacesBias(pin: DeliveryPin) {
+        if (pin.lat != 0.0 || pin.lng != 0.0) {
+            placesBiasLocation = pin.lat to pin.lng
+        }
+    }
+
     val placesClient: PlacesAutocompleteClient = RemotePlacesAutocompleteClient(
         httpClient = geocodingHttpClient,
+        backendBaseUrlProvider = { liveRuntime.backendBaseUrl },
+        biasLocationProvider = { placesBiasLocation },
     )
 
     private val apiJson = Json {
