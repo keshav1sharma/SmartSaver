@@ -123,6 +123,24 @@ class SecurePreferences(
         return next
     }
 
+    suspend fun getBackendBaseUrl(): String? =
+        dataStore.data.first()[BACKEND_BASE_URL_KEY]?.takeIf { it.isNotBlank() }
+
+    suspend fun setBackendBaseUrl(url: String?) {
+        val normalized = url?.trim()?.trimEnd('/').orEmpty()
+        dataStore.edit { prefs ->
+            if (normalized.isEmpty()) {
+                prefs.remove(BACKEND_BASE_URL_KEY)
+            } else {
+                prefs[BACKEND_BASE_URL_KEY] = normalized
+            }
+        }
+    }
+
     private fun sessionGenerationKey(platformId: PlatformId) =
         longPreferencesKey("session_generation_${platformId.wireName}")
+
+    companion object {
+        private val BACKEND_BASE_URL_KEY = stringPreferencesKey("backend_base_url")
+    }
 }

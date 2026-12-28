@@ -45,6 +45,48 @@ class SqlDelightLocalOfferStore(
     ) {
         if (offers.isEmpty()) return
         database.smartSaverQueries.transaction {
+            if (database.smartSaverQueries.selectPlatformAccount(platformId.wireName).executeAsOneOrNull() == null) {
+                database.smartSaverQueries.upsertPlatformAccount(
+                    platform_id = platformId.wireName,
+                    status = "guest_ready",
+                    session_generation = sessionGeneration,
+                    manual_membership_tier = null,
+                    include_wallet_credit = false,
+                    last_verified_at = null,
+                    cooldown_until = null,
+                )
+            }
+            if (database.smartSaverQueries.selectDeliveryAddress(addressId).executeAsOneOrNull() == null) {
+                database.smartSaverQueries.upsertDeliveryAddress(
+                    local_id = addressId,
+                    label = addressId,
+                    formatted_address = addressId,
+                    lat = 0.0,
+                    lng = 0.0,
+                    pincode = "",
+                    h3_cell_res8 = "",
+                    is_active = true,
+                )
+            }
+            if (database.smartSaverQueries.selectStoreContext(platformId.wireName, addressId, sessionGeneration)
+                    .executeAsOneOrNull() == null
+            ) {
+                database.smartSaverQueries.upsertStoreContext(
+                    platform_id = platformId.wireName,
+                    address_local_id = addressId,
+                    session_generation = sessionGeneration,
+                    platform_address_id = null,
+                    store_ids_json = "[]",
+                    active_dc = null,
+                    is_serviceable = true,
+                    eta_minutes = null,
+                    min_order_paise = null,
+                    csrf_tokens_json = null,
+                    location_fingerprint = addressId,
+                    warmed_at = null,
+                    checked_at = observedAtEpochMs,
+                )
+            }
             offers.forEach { offer ->
                 val handleJson = json.encodeToString(ProviderCartHandle.serializer(), offer.cartHandle)
                 database.smartSaverQueries.upsertStoreOffer(

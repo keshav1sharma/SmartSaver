@@ -55,7 +55,12 @@ targets:
         TARGETED_DEVICE_FAMILY: "1"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        OTHER_LDFLAGS:
+          - "$(inherited)"
+          - "-lsqlite3"
     dependencies:
+      - framework: ../../packages/shared-core/build/XCFrameworks/debug/SharedCore.xcframework
+        embed: false
       - target: ShareExtension
         embed: true
     scheme:

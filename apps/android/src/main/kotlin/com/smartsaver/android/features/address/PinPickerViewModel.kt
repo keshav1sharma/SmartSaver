@@ -10,6 +10,9 @@ import com.smartsaver.core.connectors.StoreContext
 import com.smartsaver.core.model.PlatformId
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -32,15 +35,32 @@ data class PinPickerUiState(
 @OptIn(FlowPreview::class)
 class PinPickerViewModel(
     private val placesClient: PlacesAutocompleteClient,
-    private val connectors: Map<PlatformId, StoreConnector>,
+    private val connectorsProvider: () -> Map<PlatformId, StoreConnector>,
+    private val activePlatformsProvider: () -> List<PlatformId> = { StoreCatalog.activeM1Platforms },
     private val scope: CoroutineScope,
     initialPin: DeliveryPin = IndianLocalities.defaultPin,
     debounceMs: Long = DEFAULT_DEBOUNCE_MS,
 ) {
+    constructor(
+        placesClient: PlacesAutocompleteClient,
+        connectors: Map<PlatformId, StoreConnector>,
+        scope: CoroutineScope,
+        initialPin: DeliveryPin = IndianLocalities.defaultPin,
+        debounceMs: Long = DEFAULT_DEBOUNCE_MS,
+    ) : this(
+        placesClient = placesClient,
+        connectorsProvider = { connectors },
+        activePlatformsProvider = { StoreCatalog.activeM1Platforms },
+        scope = scope,
+        initialPin = initialPin,
+        debounceMs = debounceMs,
+    )
+
     private val _uiState = MutableStateFlow(PinPickerUiState(selectedPin = initialPin))
     val uiState: StateFlow<PinPickerUiState> = _uiState.asStateFlow()
 
     private val queryFlow = MutableStateFlow("")
+    private var contextRefreshJob: Job? = null
 
     init {
         refreshStoreContexts(initialPin)
@@ -76,6 +96,10 @@ class PinPickerViewModel(
         refreshStoreContexts(pin)
     }
 
+    fun refreshCurrentPin() {
+        refreshStoreContexts(_uiState.value.selectedPin)
+    }
+
     fun selectSuggestion(suggestion: PlaceSuggestion) {
         selectPin(suggestion.resolvedPin)
     }
@@ -92,9 +116,12 @@ class PinPickerViewModel(
     }
 
     private fun refreshStoreContexts(pin: DeliveryPin) {
-        scope.launch {
-            val contexts = buildMap {
-                StoreCatalog.activeM1Platforms.forEach { platformId ->
+        contextRefreshJob?.cancel()
+        contextRefreshJob = scope.launch {
+            val connectors = connectorsProvider()
+            val platforms = activePlatformsProvider()
+            val contexts = platforms.map { platformId ->
+                async {
                     val connector = connectors[platformId]
                     val ctx = if (connector != null) {
                         runCatching { connector.checkServiceabilityAndEta(pin) }.getOrNull()
@@ -107,9 +134,9 @@ class PinPickerViewModel(
                         etaMinutes = StoreCatalog.metadata(platformId).defaultEtaMinutes,
                         minOrderPaise = 9_900L,
                     )
-                    put(platformId, ctx)
+                    platformId to ctx
                 }
-            }
+            }.awaitAll().toMap()
             _uiState.update { it.copy(storeContexts = contexts) }
         }
     }

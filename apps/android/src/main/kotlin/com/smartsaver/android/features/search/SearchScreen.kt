@@ -200,8 +200,13 @@ fun SearchScreen(
                     StoreCatalog.activeM1Platforms.forEach { platformId ->
                         val isDone = platformId in state.completedStores
                         val isPending = platformId in state.pendingStores
+                        val hasError = platformId in state.storeErrors
                         Surface(
-                            color = if (isDone) SmartSaverColors.SavingsBg else SmartSaverColors.SurfaceWhite,
+                            color = when {
+                                hasError -> SmartSaverColors.AmberBg
+                                isDone -> SmartSaverColors.SavingsBg
+                                else -> SmartSaverColors.SurfaceWhite
+                            },
                             shape = RoundedCornerShape(999.dp),
                             border = BorderStroke(1.dp, SmartSaverColors.BorderLight),
                         ) {
@@ -213,7 +218,11 @@ fun SearchScreen(
                                 Text(
                                     text = StoreCatalog.metadata(platformId).displayName,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (isDone) SmartSaverColors.SavingsGreen else SmartSaverColors.SlateMuted,
+                                    color = when {
+                                        hasError -> SmartSaverColors.AmberText
+                                        isDone -> SmartSaverColors.SavingsGreen
+                                        else -> SmartSaverColors.SlateMuted
+                                    },
                                 )
                                 if (isPending) {
                                     CircularProgressIndicator(
@@ -221,7 +230,7 @@ fun SearchScreen(
                                         strokeWidth = 1.5.dp,
                                         color = SmartSaverColors.EmeraldPrimary,
                                     )
-                                } else if (isDone) {
+                                } else if (isDone && !hasError) {
                                     Icon(
                                         Icons.Rounded.CheckCircle,
                                         contentDescription = null,

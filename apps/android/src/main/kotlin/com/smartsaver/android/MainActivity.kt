@@ -34,7 +34,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import com.smartsaver.android.data.AppContainer
-import com.smartsaver.android.data.StoreCatalog
 import com.smartsaver.android.features.accounts.AccountSessionStore
 import com.smartsaver.android.features.accounts.AccountsScreen
 import com.smartsaver.android.features.accounts.AccountsViewModel
@@ -48,9 +47,15 @@ import com.smartsaver.android.share.ShareTitleParser
 import com.smartsaver.android.ui.theme.SmartSaverColors
 import com.smartsaver.android.ui.theme.SmartSaverTheme
 import com.smartsaver.android.webview.CheckoutWebViewActivity
-import com.smartsaver.core.domain.SplitCartOptimizer
+import com.smartsaver.core.connectors.DesiredCartItem
+import com.smartsaver.core.connectors.StoreContext
+import com.smartsaver.core.domain.CheckoutHandoffMode
+import com.smartsaver.core.domain.CheckoutHandoffResult
+import com.smartsaver.core.domain.CheckoutSyncOutcome
 import com.smartsaver.core.model.CartQuote
 import com.smartsaver.core.model.PlatformId
+import com.smartsaver.core.model.ProviderCartHandle
+import kotlinx.coroutines.launch
 
 private enum class AppTab(val label: String, val icon: ImageVector) {
     SEARCH("Search", Icons.Rounded.Search),
@@ -103,11 +108,13 @@ private fun SmartSaverRoot(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var activeTab by remember { mutableStateOf(AppTab.SEARCH) }
+    var demoModeRef by remember { mutableStateOf(BuildConfig.DEFAULT_DEMO_MODE) }
 
     val pinViewModel = remember {
         PinPickerViewModel(
             placesClient = container.placesClient,
-            connectors = container.demoConnectors,
+            connectorsProvider = { container.connectorsFor(demoModeRef) },
+            activePlatformsProvider = { container.activePlatformsFor(demoModeRef) },
             scope = scope,
             initialPin = container.defaultPin,
         )
@@ -123,8 +130,9 @@ private fun SmartSaverRoot(
                     container.securePreferences.incrementSessionGeneration(platformId)
 
                 override suspend fun clearCookies(platformId: PlatformId) {
+                    container.signOutLiveStore(platformId)
                     val cookieManager = CookieManager.getInstance()
-                    val origins = StoreCatalog.defaultConfigs[platformId]?.allowedOrigins.orEmpty()
+                    val origins = container.liveRuntime.currentConfig(platformId).allowedOrigins
                     origins.forEach { origin ->
                         val rawCookies = cookieManager.getCookie(origin).orEmpty()
                         rawCookies.split(";").forEach { entry ->
@@ -155,10 +163,8 @@ private fun SmartSaverRoot(
         )
     }
 
-    val splitCartOptimizer = remember {
-        SplitCartOptimizer(configsByPlatform = StoreCatalog.defaultConfigs)
-    }
-
+    val searchState by searchViewModel.uiState.collectAsState()
+    val pinState by pinViewModel.uiState.collectAsState()
     val basketViewModel = remember {
         BasketViewModel(
             comparisonUseCaseFactory = container::createBasketComparisonUseCase,
@@ -167,8 +173,23 @@ private fun SmartSaverRoot(
             accountPreferencesProvider = { accountsViewModel.uiState.value.preferencesByPlatform() },
             demoModeProvider = { searchViewModel.uiState.value.demoMode },
             scope = scope,
-            splitCartOptimizer = splitCartOptimizer,
+            splitCartOptimizer = container.createSplitCartOptimizer(BuildConfig.DEFAULT_DEMO_MODE),
         )
+    }
+    val basketState by basketViewModel.uiState.collectAsState()
+    val backendState by container.backendState.collectAsState()
+
+    LaunchedEffect(Unit) {
+        container.hydrateBackendUrlFromPrefs()
+        container.refreshRemoteConfigs()
+    }
+
+    LaunchedEffect(searchState.demoMode) {
+        if (demoModeRef != searchState.demoMode) {
+            demoModeRef = searchState.demoMode
+            pinViewModel.refreshCurrentPin()
+            basketViewModel.refreshComparison()
+        }
     }
 
     LaunchedEffect(sharedQueryToken) {
@@ -178,37 +199,106 @@ private fun SmartSaverRoot(
         }
     }
 
-    val launchInAppCheckout: (CartQuote) -> Unit = { quote ->
-        val config = StoreCatalog.defaultConfigs[quote.platformId]
-        val checkoutUrl = config?.deepLinks?.checkoutCandidates?.firstOrNull()
-            ?: config?.deepLinks?.fallbackWebUrl
-        if (config != null && checkoutUrl != null) {
-            val intent = CheckoutWebViewActivity.createIntent(
-                context = context,
-                platformId = quote.platformId,
-                checkoutUrl = checkoutUrl,
-                clearIndexedDbBeforeLoad = quote.platformId == PlatformId.INSTAMART,
-                appHandoffNote = quote.checkout.appHandoffNote ?: config.capabilities.appHandoffNote,
-                shareCartUrl = checkoutUrl,
+    fun buildDesiredItemsForQuote(quote: CartQuote): List<DesiredCartItem> {
+        val basketByKey = basketViewModel.uiState.value.items
+        return quote.lineItems.map { line ->
+            val knownHandle = basketByKey.firstNotNullOfOrNull { spec ->
+                spec.knownOffersByPlatform[quote.platformId]
+                    ?.takeIf { it.catalogId == line.catalogId }
+                    ?.cartHandle
+                    ?: spec.knownHandlesByPlatform[quote.platformId]
+            } ?: ProviderCartHandle.Simple(
+                productId = line.catalogId,
             )
-            context.startActivity(intent)
+            DesiredCartItem(
+                catalogId = line.catalogId,
+                title = line.title,
+                quantity = line.quantity,
+                unitPricePaise = line.unitPricePaise,
+                mrpPaise = line.mrpPaise,
+                cartHandle = knownHandle,
+            )
+        }
+    }
+
+    val launchInAppCheckout: (CartQuote) -> Unit = { quote ->
+        val isDemo = searchViewModel.uiState.value.demoMode
+        val config = container.configsFor(isDemo)[quote.platformId]
+        val fallbackUrl = config?.deepLinks?.checkoutCandidates?.firstOrNull()
+            ?: config?.deepLinks?.fallbackWebUrl
+        if (config != null && fallbackUrl != null) {
+            scope.launch {
+                val pin = pinViewModel.uiState.value.selectedPin
+                val storeContext = pinViewModel.uiState.value.storeContexts[quote.platformId]
+                    ?: StoreContext(platformId = quote.platformId, addressId = pin.addressId)
+                val desiredItems = buildDesiredItemsForQuote(quote)
+                val syncOutcome = if (!isDemo && desiredItems.isNotEmpty()) {
+                    container.createCheckoutSyncUseCase(false).syncSingleLane(
+                        basketId = "active-${pin.pincode}",
+                        platformId = quote.platformId,
+                        items = desiredItems,
+                        context = storeContext,
+                        pin = pin,
+                    )
+                } else {
+                    null
+                }
+                val handoff = (syncOutcome as? CheckoutSyncOutcome.Synced)?.let { synced ->
+                    container.createCheckoutHandoffCoordinator(false).buildHandoff(
+                        platformId = quote.platformId,
+                        syncResult = synced.result,
+                        context = storeContext,
+                        mode = CheckoutHandoffMode.MODE_A_WEBVIEW,
+                    )
+                }
+                val webViewPayload = (handoff as? CheckoutHandoffResult.WebViewReady)?.payload
+                val intent = CheckoutWebViewActivity.createIntent(
+                    context = context,
+                    platformId = quote.platformId,
+                    checkoutUrl = webViewPayload?.checkoutUrl ?: fallbackUrl,
+                    localStoragePreload = webViewPayload?.localStoragePreload.orEmpty(),
+                    clearIndexedDbBeforeLoad = webViewPayload?.clearIndexedDbBeforeLoad
+                        ?: (quote.platformId == PlatformId.INSTAMART),
+                    appHandoffNote = quote.checkout.appHandoffNote ?: config.capabilities.appHandoffNote,
+                    shareCartUrl = (syncOutcome as? CheckoutSyncOutcome.Synced)?.result?.shareCartUrl
+                        ?: fallbackUrl,
+                )
+                context.startActivity(intent)
+            }
         }
     }
 
     val launchNativeCheckout: (CartQuote) -> Unit = { quote ->
-        val config = StoreCatalog.defaultConfigs[quote.platformId]
+        val isDemo = searchViewModel.uiState.value.demoMode
+        val config = container.configsFor(isDemo)[quote.platformId]
         if (config != null) {
-            CheckoutWebViewActivity.launchNativeHandoff(
-                context = context,
-                platformId = quote.platformId,
-                config = config,
-                shareCartUrl = config.deepLinks.checkoutCandidates.firstOrNull(),
-            )
+            scope.launch {
+                val pin = pinViewModel.uiState.value.selectedPin
+                val storeContext = pinViewModel.uiState.value.storeContexts[quote.platformId]
+                    ?: StoreContext(platformId = quote.platformId, addressId = pin.addressId)
+                val desiredItems = buildDesiredItemsForQuote(quote)
+                val shareCartUrl = if (!isDemo && desiredItems.isNotEmpty()) {
+                    val outcome = container.createCheckoutSyncUseCase(false).syncSingleLane(
+                        basketId = "active-${pin.pincode}",
+                        platformId = quote.platformId,
+                        items = desiredItems,
+                        context = storeContext,
+                        pin = pin,
+                    )
+                    (outcome as? CheckoutSyncOutcome.Synced)?.result?.shareCartUrl
+                } else {
+                    null
+                } ?: config.deepLinks.checkoutCandidates.firstOrNull()
+
+                CheckoutWebViewActivity.launchNativeHandoff(
+                    context = context,
+                    platformId = quote.platformId,
+                    config = config,
+                    shareCartUrl = shareCartUrl,
+                )
+            }
         }
     }
-
-    val pinState by pinViewModel.uiState.collectAsState()
-    val basketState by basketViewModel.uiState.collectAsState()
 
     Scaffold(
         bottomBar = {
@@ -262,6 +352,13 @@ private fun SmartSaverRoot(
                 )
                 AppTab.ACCOUNTS -> AccountsScreen(
                     viewModel = accountsViewModel,
+                    backendState = backendState,
+                    onSaveBackendUrl = { url ->
+                        scope.launch { container.updateBackendBaseUrl(url) }
+                    },
+                    onRefreshBackend = {
+                        scope.launch { container.refreshRemoteConfigs() }
+                    },
                     onPreferencesChanged = basketViewModel::refreshComparison,
                 )
                 AppTab.PIN -> PinPickerScreen(

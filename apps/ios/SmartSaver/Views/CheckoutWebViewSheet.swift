@@ -10,13 +10,19 @@ struct CheckoutWebViewSheet: View {
     @State private var isLoading: Bool = true
     @State private var blockedAttempt: String?
     @State private var currentURLString: String = ""
+    @State private var liveHandoff: LiveCheckoutHandoff?
+    @State private var isSyncingLiveCart: Bool = false
 
     private var config: LocalProviderConfig {
         appState.configs[store] ?? ProviderConfigData.config(for: store)
     }
 
     private var targetURL: URL? {
-        StoreNavigationPolicy.checkoutURL(for: config)
+        if let syncedURL = liveHandoff?.checkoutURL,
+           StoreNavigationPolicy.evaluate(url: syncedURL, for: config) == .allowInWebView {
+            return syncedURL
+        }
+        return StoreNavigationPolicy.checkoutURL(for: config)
     }
 
     var body: some View {
@@ -40,7 +46,10 @@ struct CheckoutWebViewSheet: View {
                     .background(AppTheme.amberSoft)
                 }
 
-                if let url = targetURL {
+                if isSyncingLiveCart {
+                    ProgressView("Syncing live cart to \(store.displayName)...")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if let url = targetURL {
                     StoreCheckoutWebView(
                         url: url,
                         config: config,
@@ -51,6 +60,7 @@ struct CheckoutWebViewSheet: View {
                             blockedAttempt = scheme
                         }
                     )
+                    .id(url.absoluteString)
                 } else {
                     ContentUnavailableView("Checkout URL unavailable", systemImage: "safari")
                 }
@@ -92,6 +102,12 @@ struct CheckoutWebViewSheet: View {
                     }
                 }
             }
+            .task {
+                guard appState.liveStoresMode else { return }
+                isSyncingLiveCart = true
+                liveHandoff = await appState.syncLiveCheckoutHandoff(for: store)
+                isSyncingLiveCart = false
+            }
         }
     }
 
@@ -103,6 +119,11 @@ struct CheckoutWebViewSheet: View {
         if let quote = appState.rankedQuotes.first(where: { $0.store == store }) {
             let ids = quote.matchedItems.map { "\($0.offer.catalogID):\($0.quantity)" }.joined(separator: ",")
             entries["smartsaver_cart_preview"] = ids
+        }
+        if let livePreload = liveHandoff?.localStoragePreload {
+            for (k, v) in livePreload {
+                entries[k] = v
+            }
         }
         return entries
     }

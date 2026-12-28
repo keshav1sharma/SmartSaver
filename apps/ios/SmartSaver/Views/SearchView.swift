@@ -17,6 +17,22 @@ struct SearchView: View {
 
                     statusHeader
 
+                    if !state.liveStoreErrors.isEmpty {
+                        VStack(alignment: .leading, spacing: 4) {
+                            ForEach(Array(state.liveStoreErrors.keys.sorted(by: { $0.rawValue < $1.rawValue })), id: \.self) { store in
+                                if let message = state.liveStoreErrors[store] {
+                                    Text("\(store.displayName): \(message)")
+                                        .font(.caption2)
+                                        .foregroundStyle(AppTheme.amber)
+                                        .lineLimit(2)
+                                }
+                            }
+                        }
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(AppTheme.amberSoft, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    }
+
                     if state.clusters.isEmpty {
                         emptySearchView
                     } else {
@@ -40,11 +56,21 @@ struct SearchView: View {
             .navigationBarTitleDisplayMode(.large)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    if state.usingLiveBackend {
-                        PillTag(text: "Live Match", icon: "bolt.fill")
-                    } else {
-                        PillTag(text: "On-Device", icon: "internaldrive", foreground: .secondary, background: Color(.tertiarySystemFill))
+                    Button {
+                        state.toggleLiveStoresMode()
+                    } label: {
+                        if state.liveStoresMode {
+                            PillTag(text: "Live Stores", icon: "bolt.fill")
+                        } else {
+                            PillTag(
+                                text: "Demo Data",
+                                icon: "internaldrive",
+                                foreground: AppTheme.amber,
+                                background: AppTheme.amberSoft
+                            )
+                        }
                     }
+                    .buttonStyle(.plain)
                 }
             }
         }

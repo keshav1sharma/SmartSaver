@@ -1,4 +1,5 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import org.jetbrains.kotlin.gradle.plugin.mpp.apple.XCFramework
 
 plugins {
     alias(libs.plugins.kotlin.multiplatform)
@@ -30,6 +31,7 @@ kotlin {
         }
     }
 
+    val xcf = XCFramework("SharedCore")
     listOf(
         iosArm64(),
         iosSimulatorArm64(),
@@ -37,6 +39,7 @@ kotlin {
         target.binaries.framework {
             baseName = "SharedCore"
             isStatic = true
+            xcf.add(this)
         }
     }
 
