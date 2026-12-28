@@ -34,5 +34,7 @@ jobs:
           -project apps/ios/SmartSaver.xcodeproj
           -scheme SmartSaver
           -destination 'generic/platform=iOS Simulator'
+          ARCHS=arm64
+          ONLY_ACTIVE_ARCH=YES
           CODE_SIGNING_ALLOWED=NO
           build

@@ -1,7 +1,71 @@
 import Foundation
 import WebKit
 #if canImport(SharedCore)
-import SharedCore
+@preconcurrency import SharedCore
+
+private final class SendableBridgeBox: @unchecked Sendable {
+    private let bridge: IosSharedCoreBridge
+
+    init(_ bridge: IosSharedCoreBridge) {
+        self.bridge = bridge
+    }
+
+    func updateBackendBaseUrl(_ url: String) {
+        bridge.updateBackendBaseUrl(url: url)
+    }
+
+    func currentConfigsJson() -> String {
+        bridge.getCurrentConfigsJson()
+    }
+
+    func refreshRemoteConfigsJson() async throws -> String {
+        try await bridge.refreshRemoteConfigsJson()
+    }
+
+    func checkServiceabilityJson(pinJson: String, platformIds: [String]) async throws -> String {
+        try await bridge.checkServiceabilityJson(pinJson: pinJson, platformIds: platformIds)
+    }
+
+    func searchLiveJson(
+        query: String,
+        pinJson: String,
+        contextsJson: String,
+        sessionGenerationsJson: String,
+        platformIds: [String]
+    ) async throws -> String {
+        try await bridge.searchLiveJson(
+            query: query,
+            pinJson: pinJson,
+            contextsJson: contextsJson,
+            sessionGenerationsJson: sessionGenerationsJson,
+            platformIds: platformIds
+        )
+    }
+
+    func syncAndBuildCheckoutHandoffJson(
+        basketId: String,
+        platformId: String,
+        itemsJson: String,
+        contextJson: String,
+        pinJson: String,
+        mode: String,
+        policy: String?
+    ) async throws -> String {
+        try await bridge.syncAndBuildCheckoutHandoffJson(
+            basketId: basketId,
+            platformId: platformId,
+            itemsJson: itemsJson,
+            contextJson: contextJson,
+            pinJson: pinJson,
+            mode: mode,
+            policy: policy
+        )
+    }
+
+    func signOutStore(platformId: String) async throws {
+        try await bridge.signOutStore(platformId: platformId)
+    }
+}
 #endif
 
 struct LiveSearchOutcome: Sendable {
@@ -87,7 +151,7 @@ final class SharedCoreLiveService {
     private static let defaultBackendURL = "http://127.0.0.1:8000"
 
     #if canImport(SharedCore)
-    private let bridge: IosSharedCoreBridge
+    private let bridgeBox: SendableBridgeBox
     #endif
 
     private var cachedContextsJsonByPin: [String: String] = [:]
@@ -97,7 +161,7 @@ final class SharedCoreLiveService {
         didSet {
             UserDefaults.standard.set(backendBaseURL, forKey: Self.backendURLDefaultsKey)
             #if canImport(SharedCore)
-            bridge.updateBackendBaseUrl(url: backendBaseURL)
+            bridgeBox.updateBackendBaseUrl(backendBaseURL)
             #endif
         }
     }
@@ -116,9 +180,11 @@ final class SharedCoreLiveService {
         let initialURL = (saved?.isEmpty == false) ? saved! : Self.defaultBackendURL
         self.backendBaseURL = initialURL
         #if canImport(SharedCore)
-        self.bridge = IosSharedCoreBridge(
-            initialBackendBaseUrl: initialURL,
-            databaseName: "smartsaver.db"
+        self.bridgeBox = SendableBridgeBox(
+            IosSharedCoreBridge(
+                initialBackendBaseUrl: initialURL,
+                databaseName: "smartsaver.db"
+            )
         )
         #endif
     }
@@ -133,8 +199,8 @@ final class SharedCoreLiveService {
     func refreshRemoteConfigs() async -> LiveConfigSyncOutcome? {
         #if canImport(SharedCore)
         do {
-            let syncJson = try await bridge.refreshRemoteConfigsJson()
-            let configsJson = bridge.getCurrentConfigsJson()
+            let syncJson = try await bridgeBox.refreshRemoteConfigsJson()
+            let configsJson = bridgeBox.currentConfigsJson()
             let syncDTO = try JSONDecoder().decode(KmpRemoteConfigSyncDTO.self, from: Data(syncJson.utf8))
             let decodedConfigs = (try? JSONDecoder().decode([LocalProviderConfig].self, from: Data(configsJson.utf8))) ?? []
             return LiveConfigSyncOutcome(
@@ -155,7 +221,7 @@ final class SharedCoreLiveService {
         #if canImport(SharedCore)
         guard let pinJson = encodePinJson(pin) else { return }
         let platforms = StoreID.allCases.map(\.rawValue)
-        if let contextsJson = try? await bridge.checkServiceabilityJson(pinJson: pinJson, platformIds: platforms) {
+        if let contextsJson = try? await bridgeBox.checkServiceabilityJson(pinJson: pinJson, platformIds: platforms) {
             cachedContextsJsonByPin[pin.pincode] = contextsJson
         }
         #endif
@@ -168,13 +234,13 @@ final class SharedCoreLiveService {
         }
         let platforms = StoreID.allCases.map(\.rawValue)
         if cachedContextsJsonByPin[pin.pincode] == nil {
-            if let fetched = try? await bridge.checkServiceabilityJson(pinJson: pinJson, platformIds: platforms) {
+            if let fetched = try? await bridgeBox.checkServiceabilityJson(pinJson: pinJson, platformIds: platforms) {
                 cachedContextsJsonByPin[pin.pincode] = fetched
             }
         }
         let contextsJson = cachedContextsJsonByPin[pin.pincode] ?? fallbackContextsJson(pin: pin)
         do {
-            let rawJson = try await bridge.searchLiveJson(
+            let rawJson = try await bridgeBox.searchLiveJson(
                 query: query,
                 pinJson: pinJson,
                 contextsJson: contextsJson,
@@ -284,7 +350,7 @@ final class SharedCoreLiveService {
 
         let contextJson = extractSingleStoreContextJson(store: store, pin: pin)
         do {
-            let raw = try await bridge.syncAndBuildCheckoutHandoffJson(
+            let raw = try await bridgeBox.syncAndBuildCheckoutHandoffJson(
                 basketId: "ios-\(pin.pincode)",
                 platformId: store.rawValue,
                 itemsJson: itemsJson,
@@ -312,7 +378,7 @@ final class SharedCoreLiveService {
 
     func signOut(store: StoreID, allowedOrigins: [String]) async {
         #if canImport(SharedCore)
-        try? await bridge.signOutStore(platformId: store.rawValue)
+        try? await bridgeBox.signOutStore(platformId: store.rawValue)
         #endif
         let cookieStore = WKWebsiteDataStore.default().httpCookieStore
         let hosts = Set(allowedOrigins.compactMap { URL(string: $0)?.host?.lowercased() })
