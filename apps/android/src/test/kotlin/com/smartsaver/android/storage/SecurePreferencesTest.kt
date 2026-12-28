@@ -3,9 +3,11 @@ package com.smartsaver.android.storage
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.emptyPreferences
+import com.smartsaver.android.ui.theme.AppThemeMode
 import com.smartsaver.core.model.PlatformId
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import java.util.Base64
 import javax.crypto.Cipher
@@ -83,5 +85,26 @@ class SecurePreferencesTest {
         assertEquals(2L, prefs.incrementSessionGeneration(PlatformId.BLINKIT))
         assertEquals(0L, prefs.getSessionGeneration(PlatformId.ZEPTO))
         assertEquals(1L, prefs.incrementSessionGeneration(PlatformId.ZEPTO))
+    }
+
+    @Test
+    fun themeModeDefaultsToSystemAndRoundTripsAllOptions() = runTest {
+        val prefs = SecurePreferences(InMemoryPreferencesDataStore(), JvmAesGcmCipher())
+
+        assertEquals(AppThemeMode.SYSTEM, prefs.getThemeMode())
+        assertEquals(AppThemeMode.SYSTEM, prefs.observeThemeMode().first())
+
+        prefs.setThemeMode(AppThemeMode.DARK)
+        assertEquals(AppThemeMode.DARK, prefs.getThemeMode())
+        assertEquals(AppThemeMode.DARK, prefs.observeThemeMode().first())
+
+        prefs.setThemeMode(AppThemeMode.LIGHT)
+        assertEquals(AppThemeMode.LIGHT, prefs.getThemeMode())
+
+        prefs.setThemeMode(AppThemeMode.SYSTEM)
+        assertEquals(AppThemeMode.SYSTEM, prefs.getThemeMode())
+
+        assertEquals(AppThemeMode.SYSTEM, AppThemeMode.fromWireName("unexpected"))
+        assertEquals(AppThemeMode.DARK, AppThemeMode.fromWireName("DARK"))
     }
 }

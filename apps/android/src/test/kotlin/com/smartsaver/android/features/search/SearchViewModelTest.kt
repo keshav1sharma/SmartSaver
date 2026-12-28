@@ -201,4 +201,208 @@ class SearchViewModelTest {
         assertEquals("Country Delight Buffalo Milk", ranked[1].displayTitle)
         assertEquals("Sunfeast Nutty Cashew Cookies", ranked[2].displayTitle)
     }
+
+    @Test
+    fun filtersByProvidersPriceBracketsAndSortsByPriceBrandAndQuantity() {
+        fun card(
+            title: String,
+            brand: String?,
+            packText: String,
+            offers: List<UnifiedProductOffer>,
+        ) = UnifiedProductCard(
+            displayTitle = title,
+            packSummary = packText,
+            offers = offers.map { unified ->
+                if (brand != null && unified.offer.brand == null) {
+                    unified.copy(offer = unified.offer.copy(brand = brand))
+                } else {
+                    unified
+                }
+            },
+        )
+
+        fun offer(
+            platformId: PlatformId,
+            catalogId: String,
+            pricePaise: Long,
+            packText: String,
+            inStock: Boolean = true,
+            matchType: MatchType = MatchType.EXACT,
+        ) = UnifiedProductOffer(
+            offer = StoreOffer(
+                platformId = platformId,
+                catalogId = catalogId,
+                title = catalogId,
+                packText = packText,
+                pricePaise = pricePaise,
+                mrpPaise = pricePaise,
+                inStock = inStock,
+                cartHandle = ProviderCartHandle.Simple(catalogId),
+            ),
+            matchType = matchType,
+        )
+
+        val atta = card(
+            title = "Aashirvaad Atta",
+            brand = "Aashirvaad",
+            packText = "5 kg",
+            offers = listOf(
+                offer(PlatformId.BLINKIT, "a1", 24_900L, "5 kg"),
+                offer(PlatformId.BBNOW, "a2", 23_800L, "5 kg"),
+            ),
+        )
+        val oil = card(
+            title = "Fortune Oil",
+            brand = "Fortune",
+            packText = "1 L",
+            offers = listOf(
+                offer(PlatformId.ZEPTO, "o1", 12_900L, "1 L"),
+                offer(PlatformId.INSTAMART, "o2", 13_900L, "910 ml", matchType = MatchType.PACK_VARIANCE),
+            ),
+        )
+        val milk = card(
+            title = "Amul Milk",
+            brand = "Amul",
+            packText = "500 ml",
+            offers = listOf(
+                offer(PlatformId.BLINKIT, "m1", 2_800L, "500 ml"),
+                offer(PlatformId.ZEPTO, "m2", 2_700L, "500 ml"),
+            ),
+        )
+        val unknownBrand = card(
+            title = "Generic Salt",
+            brand = null,
+            packText = "500 g",
+            offers = listOf(
+                offer(PlatformId.BBNOW, "s1", 2_000L, "500 g"),
+            ),
+        )
+        val oosItem = card(
+            title = "Sold Out Paneer",
+            brand = "Mother Dairy",
+            packText = "200 g",
+            offers = listOf(
+                offer(PlatformId.BLINKIT, "p1", 8_000L, "200 g", inStock = false),
+            ),
+        )
+
+        val all = listOf(atta, oil, milk, unknownBrand, oosItem)
+
+        // Provider filter trims offers and drops non-matching cards
+        val zeptoOnly = applySearchFiltersAndSort(
+            cards = all,
+            filters = SearchFilterState(selectedProviders = setOf(PlatformId.ZEPTO)),
+        )
+        assertEquals(listOf("Fortune Oil", "Amul Milk"), zeptoOnly.map { it.displayTitle })
+        assertTrue(zeptoOnly.all { c -> c.offers.all { it.offer.platformId == PlatformId.ZEPTO } })
+        assertFalse(zeptoOnly.first { it.displayTitle == "Fortune Oil" }.hasPackVariance)
+
+        // Price bracket filter matches in-stock prices and excludes OOS cards
+        val midPriced = applySearchFiltersAndSort(
+            cards = all,
+            filters = SearchFilterState(
+                selectedPriceBrackets = setOf(PriceBracket.FROM_50_TO_150, PriceBracket.FROM_150_TO_300),
+            ),
+        )
+        assertEquals(listOf("Aashirvaad Atta", "Fortune Oil"), midPriced.map { it.displayTitle })
+
+        // Price low-to-high keeps OOS last
+        val priceLow = applySearchFiltersAndSort(
+            cards = all,
+            filters = SearchFilterState(sortOption = SearchSortOption.PRICE_LOW_TO_HIGH),
+        )
+        assertEquals(
+            listOf("Generic Salt", "Amul Milk", "Fortune Oil", "Aashirvaad Atta", "Sold Out Paneer"),
+            priceLow.map { it.displayTitle },
+        )
+
+        // Price high-to-low keeps OOS last
+        val priceHigh = applySearchFiltersAndSort(
+            cards = all,
+            filters = SearchFilterState(sortOption = SearchSortOption.PRICE_HIGH_TO_LOW),
+        )
+        assertEquals(
+            listOf("Aashirvaad Atta", "Fortune Oil", "Amul Milk", "Generic Salt", "Sold Out Paneer"),
+            priceHigh.map { it.displayTitle },
+        )
+
+        // Brand A-Z sorts case-insensitively with unknown brand last
+        val brandSorted = applySearchFiltersAndSort(
+            cards = all,
+            filters = SearchFilterState(sortOption = SearchSortOption.BRAND_AZ),
+        )
+        assertEquals(
+            listOf("Aashirvaad Atta", "Amul Milk", "Fortune Oil", "Sold Out Paneer", "Generic Salt"),
+            brandSorted.map { it.displayTitle },
+        )
+
+        // Quantity low-to-high normalizes kg->g and L->ml within unit groups
+        val qtyLow = applySearchFiltersAndSort(
+            cards = all,
+            filters = SearchFilterState(sortOption = SearchSortOption.QUANTITY_LOW_TO_HIGH),
+        )
+        assertEquals(
+            listOf("Sold Out Paneer", "Generic Salt", "Aashirvaad Atta", "Amul Milk", "Fortune Oil"),
+            qtyLow.map { it.displayTitle },
+        )
+
+        // Quantity high-to-low reverses within each unit group
+        val qtyHigh = applySearchFiltersAndSort(
+            cards = all,
+            filters = SearchFilterState(sortOption = SearchSortOption.QUANTITY_HIGH_TO_LOW),
+        )
+        assertEquals(
+            listOf("Aashirvaad Atta", "Generic Salt", "Sold Out Paneer", "Fortune Oil", "Amul Milk"),
+            qtyHigh.map { it.displayTitle },
+        )
+    }
+
+    @Test
+    fun searchViewModelAppliesAndResetsFiltersWithoutRefetching() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val scope = TestScope(dispatcher)
+        val pin = IndianLocalities.defaultPin
+        val contexts = StoreCatalog.activeM1Platforms.associateWith {
+            StoreContext(platformId = it, addressId = pin.addressId, isServiceable = true, etaMinutes = 10)
+        }
+        val connectors = StoreCatalog.activeM1Platforms.associateWith {
+            DemoCatalogConnector(it, simulatedDelayMs = 0L)
+        }
+        var searchCalls = 0
+        val vm = SearchViewModel(
+            searchUseCaseFactory = {
+                searchCalls += 1
+                SearchUseCase(connectors = connectors, matchClient = DemoMatchServiceClient())
+            },
+            pinProvider = { pin },
+            storeContextsProvider = { contexts },
+            sessionGenerationsProvider = { emptyMap() },
+            scope = scope,
+            initialDemoMode = true,
+        )
+
+        vm.submitSearch("")
+        advanceUntilIdle()
+        assertEquals(1, searchCalls)
+        val totalRaw = vm.uiState.value.rawCards.size
+        assertTrue(totalRaw > 3)
+
+        vm.togglePriceBracket(PriceBracket.UNDER_50)
+        vm.toggleProviderFilter(PlatformId.BLINKIT)
+        vm.setSortOption(SearchSortOption.BRAND_AZ)
+        assertEquals(1, searchCalls)
+        assertTrue(vm.uiState.value.cards.isNotEmpty())
+        assertTrue(vm.uiState.value.cards.size < totalRaw)
+        assertTrue(
+            vm.uiState.value.cards.all { card ->
+                card.offers.all { it.offer.platformId == PlatformId.BLINKIT } &&
+                    (card.offers.firstOrNull { it.offer.inStock }?.offer?.pricePaise ?: Long.MAX_VALUE) < 5_000L
+            },
+        )
+
+        vm.resetFilters()
+        assertEquals(1, searchCalls)
+        assertEquals(totalRaw, vm.uiState.value.cards.size)
+        assertTrue(vm.uiState.value.filters.isDefault)
+    }
 }

@@ -42,9 +42,9 @@ object PricingFormatter {
         return a.unit == b.unit && kotlin.math.abs(a.totalQty - b.totalQty) < 0.01
     }
 
-    private data class NormalizedPack(val totalQty: Double, val unit: String)
+    data class NormalizedPack(val totalQty: Double, val unit: String)
 
-    private fun parseNormalizedPack(raw: String): NormalizedPack? {
+    fun parseNormalizedPack(raw: String): NormalizedPack? {
         val cleaned = raw.lowercase().trim()
         if (cleaned.isEmpty()) return null
 

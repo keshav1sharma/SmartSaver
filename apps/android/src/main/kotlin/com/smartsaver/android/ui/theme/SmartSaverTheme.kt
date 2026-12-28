@@ -323,11 +323,31 @@ object SmartSaverTheme {
         get() = LocalBotanicalColors.current
 }
 
+enum class AppThemeMode(
+    val wireName: String,
+    val label: String,
+) {
+    SYSTEM("system", "System"),
+    LIGHT("light", "Light"),
+    DARK("dark", "Dark"),
+    ;
+
+    companion object {
+        fun fromWireName(raw: String?): AppThemeMode =
+            entries.firstOrNull { it.wireName.equals(raw, ignoreCase = true) } ?: SYSTEM
+    }
+}
+
 fun TextStyle.tabularNums(): TextStyle = copy(fontFeatureSettings = "tnum")
 
 @Composable
 fun SmartSaverTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
+    themeMode: AppThemeMode = AppThemeMode.SYSTEM,
+    darkTheme: Boolean = when (themeMode) {
+        AppThemeMode.SYSTEM -> isSystemInDarkTheme()
+        AppThemeMode.LIGHT -> false
+        AppThemeMode.DARK -> true
+    },
     content: @Composable () -> Unit,
 ) {
     val colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme

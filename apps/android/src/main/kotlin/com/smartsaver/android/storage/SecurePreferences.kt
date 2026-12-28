@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.smartsaver.android.ui.theme.AppThemeMode
 import com.smartsaver.core.connectors.DeliveryPin
 import com.smartsaver.core.model.PlatformId
 import kotlinx.coroutines.flow.Flow
@@ -149,11 +150,22 @@ class SecurePreferences(
         putEncryptedString(SAVED_DELIVERY_PIN_KEY, pinJson.encodeToString(pin))
     }
 
+    suspend fun getThemeMode(): AppThemeMode =
+        AppThemeMode.fromWireName(dataStore.data.first()[THEME_MODE_KEY])
+
+    fun observeThemeMode(): Flow<AppThemeMode> =
+        dataStore.data.map { prefs -> AppThemeMode.fromWireName(prefs[THEME_MODE_KEY]) }
+
+    suspend fun setThemeMode(mode: AppThemeMode) {
+        dataStore.edit { prefs -> prefs[THEME_MODE_KEY] = mode.wireName }
+    }
+
     private fun sessionGenerationKey(platformId: PlatformId) =
         longPreferencesKey("session_generation_${platformId.wireName}")
 
     companion object {
         private val BACKEND_BASE_URL_KEY = stringPreferencesKey("backend_base_url")
+        private val THEME_MODE_KEY = stringPreferencesKey("app_theme_mode")
         private const val SAVED_DELIVERY_PIN_KEY = "saved_delivery_pin"
         private val pinJson = Json { ignoreUnknownKeys = true }
     }
