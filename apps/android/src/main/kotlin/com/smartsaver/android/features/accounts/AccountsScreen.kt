@@ -17,11 +17,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -662,17 +664,14 @@ private fun FullScreenStoreSignInDialog(
                 onDismiss()
             }
         },
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false,
-        ),
+        properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
+        val bottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .background(scheme.background)
                 .statusBarsPadding()
-                .navigationBarsPadding()
                 .imePadding(),
         ) {
             Surface(
@@ -746,7 +745,12 @@ private fun FullScreenStoreSignInDialog(
                         onClick = onConfirmSignedIn,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                            .padding(
+                                start = 16.dp,
+                                end = 16.dp,
+                                top = 12.dp,
+                                bottom = maxOf(bottomInset, 24.dp),
+                            ),
                         shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = scheme.primary,
@@ -777,6 +781,7 @@ private fun SignInWebViewBox(
     AndroidView(
         modifier = modifier,
         factory = { context ->
+            var healedCorruptCart = false
             WebView(context).apply {
                 settings.javaScriptEnabled = true
                 settings.domStorageEnabled = true
@@ -818,6 +823,14 @@ private fun SignInWebViewBox(
 
                     override fun onPageFinished(view: WebView?, url: String?) {
                         CookieManager.getInstance().flush()
+                        if (platformId == PlatformId.BLINKIT && !healedCorruptCart && view != null) {
+                            view.evaluateJavascript(HEAL_CORRUPT_BLINKIT_CART_JS) { result ->
+                                if (result == "\"HEALED\"") {
+                                    healedCorruptCart = true
+                                    view.reload()
+                                }
+                            }
+                        }
                     }
                 }
                 onWebViewReady(this)
@@ -831,3 +844,20 @@ private fun SignInWebViewBox(
         },
     )
 }
+
+private const val HEAL_CORRUPT_BLINKIT_CART_JS = """
+(function() {
+  try {
+    var raw = localStorage.getItem('cart');
+    if (!raw) return 'OK';
+    var parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed.items) || !parsed.cartItems) {
+      localStorage.removeItem('cart');
+      return 'HEALED';
+    }
+    return 'OK';
+  } catch (e) {
+    try { localStorage.removeItem('cart'); return 'HEALED'; } catch (_) { return 'ERR'; }
+  }
+})();
+"""
