@@ -2,6 +2,7 @@ import SwiftUI
 
 struct PinView: View {
     @Environment(AppState.self) private var appState
+    @Environment(\.dismiss) private var dismiss
     @State private var customPincode: String = ""
     @State private var showError: Bool = false
 
@@ -26,6 +27,16 @@ struct PinView: View {
             }
             .background(AppTheme.groupedBackground)
             .navigationTitle("Delivery Pin")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Done") {
+                        dismiss()
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(AppTheme.emerald)
+                }
+            }
         }
     }
 
@@ -48,17 +59,16 @@ struct PinView: View {
 
             HStack(spacing: 8) {
                 ForEach(StoreID.allCases) { store in
-                    VStack(spacing: 2) {
-                        Text(store.shortCode)
-                            .font(.caption2.weight(.bold))
-                            .foregroundStyle(.secondary)
+                    VStack(spacing: 4) {
+                        StoreLogo(store: store, size: 22)
                         Text("\(appState.activePin.eta(for: store, baseMinutes: 11))m")
                             .font(.caption.weight(.bold))
                             .monospacedDigit()
+                            .foregroundStyle(AppTheme.slate)
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 8)
-                    .background(AppTheme.groupedBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .background(AppTheme.nestedSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
             }
         }

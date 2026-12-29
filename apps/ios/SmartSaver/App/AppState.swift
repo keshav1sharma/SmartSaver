@@ -2,6 +2,7 @@ import Foundation
 import Observation
 
 enum AppTab: Hashable {
+    case home
     case search
     case basket
     case accounts
@@ -17,7 +18,17 @@ enum BackendConnectionState: Equatable {
 @MainActor
 @Observable
 final class AppState {
-    var selectedTab: AppTab = .search
+    var selectedTab: AppTab = .home
+    var showPinSheet: Bool = false
+    var colorSchemePreference: AppColorScheme = {
+        let raw = UserDefaults.standard.string(forKey: "smartsaver.color_scheme") ?? AppColorScheme.system.rawValue
+        return AppColorScheme(rawValue: raw) ?? .system
+    }() {
+        didSet {
+            UserDefaults.standard.set(colorSchemePreference.rawValue, forKey: "smartsaver.color_scheme")
+        }
+    }
+
     var searchQuery: String = ""
     var activeQuery: String = ""
     var clusters: [ProductCluster] = []
@@ -57,6 +68,23 @@ final class AppState {
         FeeCalculator.quoteStores(basket: basket, configs: configs, accounts: accounts, pin: activePin)
     }
 
+    var bestQuote: StoreQuote? {
+        rankedQuotes.first
+    }
+
+    var bestSavingsVsHighestPaise: Int {
+        guard let best = rankedQuotes.first,
+              let highest = rankedQuotes.map(\.breakdown.netPayablePaise).max() else {
+            return 0
+        }
+        return max(0, highest - best.breakdown.netPayablePaise)
+    }
+
+    var homeDealClusters: [ProductCluster] {
+        SearchClusterEngine.offlineClusters(for: "", pin: activePin)
+            .sorted { $0.maxSavingsPaise > $1.maxSavingsPaise }
+    }
+
     var splitCartPlan: SplitCartPlan? {
         SplitCartOptimizer.optimize(
             basket: basket,
@@ -65,6 +93,13 @@ final class AppState {
             accounts: accounts,
             pin: activePin
         )
+    }
+
+    func openCompare(query: String) {
+        selectedTab = .search
+        Task {
+            await performSearch(query: query)
+        }
     }
 
     func quantity(for clusterID: String) -> Int {

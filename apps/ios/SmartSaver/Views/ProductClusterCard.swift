@@ -6,134 +6,195 @@ struct ProductClusterCard: View {
     let onIncrement: () -> Void
     let onDecrement: () -> Void
 
+    private let offerGridColumns = [
+        GridItem(.flexible(), spacing: 8),
+        GridItem(.flexible(), spacing: 8)
+    ]
+
+    private var sortedOffers: [StoreOffer] {
+        cluster.offers.sorted { lhs, rhs in
+            if lhs.inStock != rhs.inStock { return lhs.inStock }
+            return lhs.pricePaise < rhs.pricePaise
+        }
+    }
+
+    private var fastestInStockID: String? {
+        cluster.offers.filter(\.inStock).min(by: { $0.etaMinutes < $1.etaMinutes })?.id
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .top, spacing: 10) {
+            HStack(alignment: .top, spacing: 12) {
+                // Soft botanical monogram thumbnail podium
+                ZStack {
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [AppTheme.emeraldSoft, AppTheme.nestedSurface],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
+                        .frame(width: 56, height: 56)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .strokeBorder(AppTheme.subtleBorder, lineWidth: 1)
+                        )
+                    Text(String(cluster.brand.prefix(2)).uppercased())
+                        .font(.headline.weight(.bold))
+                        .foregroundStyle(AppTheme.emerald)
+                }
+
                 VStack(alignment: .leading, spacing: 4) {
                     Text(cluster.displayTitle)
-                        .font(.headline)
-                        .foregroundStyle(.primary)
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(AppTheme.slate)
+                        .lineLimit(2)
 
                     HStack(spacing: 6) {
-                        Text(cluster.brand)
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(.secondary)
-                        Text("·")
-                            .foregroundStyle(.secondary)
                         Text(cluster.packSummary)
                             .font(.caption.weight(.medium))
                             .foregroundStyle(.secondary)
+                        if let best = cluster.bestOffer {
+                            Text("·")
+                                .foregroundStyle(.secondary)
+                            Text(Currency.unitPriceLabel(pricePaise: best.pricePaise, unitValue: best.unitValue, unitKind: best.unitKind))
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(AppTheme.emerald)
+                        }
                     }
                     .lineLimit(1)
 
-                    if cluster.hasPackVariance {
-                        PillTag(
-                            text: "pack_variance ±10%",
-                            icon: "arrow.left.arrow.right",
-                            foreground: AppTheme.amber,
-                            background: AppTheme.amberSoft
-                        )
+                    HStack(spacing: 6) {
+                        if cluster.maxSavingsPaise > 0 {
+                            PillTag(text: "Save \(Currency.formatPaiseCompact(cluster.maxSavingsPaise))")
+                        }
+                        if cluster.hasPackVariance {
+                            PillTag(
+                                text: "Pack variance",
+                                icon: "arrow.left.arrow.right",
+                                foreground: AppTheme.amber,
+                                background: AppTheme.amberSoft
+                            )
+                        }
                     }
                 }
 
-                Spacer()
+                Spacer(minLength: 4)
 
-                if cluster.maxSavingsPaise > 0 {
-                    PillTag(text: "Save \(Currency.formatPaiseCompact(cluster.maxSavingsPaise))")
+                VStack(alignment: .trailing, spacing: 6) {
+                    if let best = cluster.bestOffer {
+                        VStack(alignment: .trailing, spacing: 0) {
+                            Text(Currency.formatPaiseCompact(best.pricePaise))
+                                .font(.headline.weight(.bold))
+                                .monospacedDigit()
+                                .foregroundStyle(AppTheme.slate)
+                            if best.mrpPaise > best.pricePaise {
+                                Text(Currency.formatPaiseCompact(best.mrpPaise))
+                                    .font(.caption2)
+                                    .strikethrough()
+                                    .monospacedDigit()
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    QuantityStepper(quantity: quantity, onIncrement: onIncrement, onDecrement: onDecrement)
                 }
             }
 
             Divider()
+                .overlay(AppTheme.subtleBorder)
 
-            VStack(spacing: 8) {
-                ForEach(cluster.offers.sorted(by: { lhs, rhs in
-                    if lhs.inStock != rhs.inStock { return lhs.inStock }
-                    return lhs.pricePaise < rhs.pricePaise
-                })) { offer in
-                    offerRow(offer: offer, isCheapest: offer.id == cluster.bestOffer?.id)
+            // 2-column compact store comparison matrix with adaptive logo-first provider badges
+            LazyVGrid(columns: offerGridColumns, spacing: 8) {
+                ForEach(sortedOffers) { offer in
+                    offerTile(
+                        offer: offer,
+                        isCheapest: offer.id == cluster.bestOffer?.id && offer.inStock,
+                        isFastest: offer.id == fastestInStockID && offer.id != cluster.bestOffer?.id
+                    )
                 }
             }
-
-            HStack {
-                if let best = cluster.bestOffer {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("Best: \(Currency.formatPaiseCompact(best.pricePaise))")
-                            .font(.subheadline.weight(.bold))
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
-                            .foregroundStyle(AppTheme.emerald)
-                        Text(Currency.unitPriceLabel(pricePaise: best.pricePaise, unitValue: best.unitValue, unitKind: best.unitKind))
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-
-                Spacer()
-
-                QuantityStepper(quantity: quantity, onIncrement: onIncrement, onDecrement: onDecrement)
-            }
-            .padding(.top, 2)
         }
         .padding(14)
-        .background(AppTheme.cardBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .background(AppTheme.cardBackground, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .strokeBorder(AppTheme.subtleBorder, lineWidth: 1)
+        )
     }
 
-    private func offerRow(offer: StoreOffer, isCheapest: Bool) -> some View {
-        HStack(spacing: 8) {
-            StoreBadge(store: offer.store, compact: true)
-
-            VStack(alignment: .leading, spacing: 1) {
-                HStack(spacing: 4) {
-                    Text(offer.store.displayName)
-                        .font(.subheadline.weight(isCheapest ? .semibold : .regular))
-                        .lineLimit(1)
-                    if offer.matchType == .packVariance {
-                        Text("(\(offer.rawPackText))")
-                            .font(.caption2.weight(.medium))
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
-                            .foregroundStyle(AppTheme.amber)
-                    }
-                }
-                Text("\(offer.etaMinutes) min · \(Currency.unitPriceLabel(pricePaise: offer.pricePaise, unitValue: offer.unitValue, unitKind: offer.unitKind))")
-                    .font(.caption2)
-                    .lineLimit(1)
+    private func offerTile(offer: StoreOffer, isCheapest: Bool, isFastest: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 4) {
+                // Adaptive: shows logo + name when wide enough, or crisp logo directly when tight
+                StoreBadge(
+                    store: offer.store,
+                    mode: .adaptive,
+                    logoSize: 18,
+                    showContainer: false
+                )
+                Spacer(minLength: 2)
+                Text("\(offer.etaMinutes)m")
+                    .font(.caption2.weight(.semibold))
+                    .monospacedDigit()
                     .foregroundStyle(.secondary)
+                    .fixedSize()
             }
 
-            Spacer(minLength: 8)
-
-            if offer.inStock {
-                VStack(alignment: .trailing, spacing: 1) {
+            HStack(spacing: 4) {
+                if offer.inStock {
                     Text(Currency.formatPaiseCompact(offer.pricePaise))
                         .font(.subheadline.weight(.bold))
                         .monospacedDigit()
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                        .foregroundStyle(isCheapest ? AppTheme.emerald : .primary)
+                        .foregroundStyle(isCheapest ? AppTheme.savingsText : AppTheme.slate)
                     if offer.mrpPaise > offer.pricePaise {
                         Text(Currency.formatPaiseCompact(offer.mrpPaise))
                             .font(.caption2)
                             .strikethrough()
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
+                            .monospacedDigit()
                             .foregroundStyle(.secondary)
                     }
+                    Spacer(minLength: 2)
+                    if isCheapest {
+                        Text("BEST")
+                            .font(.system(size: 9, weight: .heavy))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(AppTheme.emeraldStrong, in: Capsule())
+                    } else if isFastest {
+                        Text("FAST")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(AppTheme.amber)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 2)
+                            .background(AppTheme.amberSoft, in: Capsule())
+                    }
+                } else {
+                    Text("Out of stock")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(AppTheme.danger)
                 }
-                .fixedSize(horizontal: true, vertical: false)
-            } else {
-                Text("Out of stock")
-                    .font(.caption.weight(.semibold))
+            }
+
+            if offer.matchType == .packVariance {
+                Text(offer.rawPackText)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(AppTheme.amber)
                     .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .foregroundStyle(AppTheme.danger)
             }
         }
-        .padding(.vertical, 4)
-        .padding(.horizontal, 8)
+        .padding(.horizontal, 9)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            isCheapest && offer.inStock ? AppTheme.emeraldSoft.opacity(0.6) : Color.clear,
-            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+            isCheapest ? AppTheme.emeraldSoft : AppTheme.nestedSurface,
+            in: RoundedRectangle(cornerRadius: 13, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                .strokeBorder(isCheapest ? AppTheme.emerald : AppTheme.subtleBorder, lineWidth: isCheapest ? 1.2 : 1)
         )
     }
 }

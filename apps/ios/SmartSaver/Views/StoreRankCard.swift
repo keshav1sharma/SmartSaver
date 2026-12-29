@@ -2,80 +2,110 @@ import SwiftUI
 
 struct StoreRankCard: View {
     let quote: StoreQuote
+    var rank: Int = 2
+    var deltaFromBestPaise: Int = 0
+    var barRatio: Double = 0.6
     let isWinner: Bool
     let isExpanded: Bool
     let onToggleExpand: () -> Void
     let onCheckout: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 10) {
-                StoreBadge(store: quote.store)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Text("#\(rank)")
+                    .font(.caption2.weight(.bold))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 4)
+                    .background(AppTheme.nestedSurface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(AppTheme.subtleBorder, lineWidth: 1))
 
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
-                        Text("\(quote.etaMinutes) min")
-                            .font(.caption.weight(.semibold))
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
-                            .foregroundStyle(.secondary)
+                StoreBadge(store: quote.store, mode: .adaptive, logoSize: 22, showContainer: false)
 
+                Text("\(quote.etaMinutes)m")
+                    .font(.caption2.weight(.semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(AppTheme.nestedSurface, in: Capsule())
+
+                Spacer(minLength: 4)
+
+                HStack(spacing: 6) {
+                    Text(Currency.formatPaise(quote.breakdown.netPayablePaise))
+                        .font(.subheadline.weight(.bold))
+                        .monospacedDigit()
+                        .foregroundStyle(isWinner ? AppTheme.emerald : AppTheme.slate)
+                    if deltaFromBestPaise > 0 {
+                        Text("+\(Currency.formatPaiseCompact(deltaFromBestPaise))")
+                            .font(.caption2.weight(.bold))
+                            .monospacedDigit()
+                            .foregroundStyle(AppTheme.savingsText)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(AppTheme.emeraldSoft, in: Capsule())
+                    }
+                }
+                .fixedSize()
+            }
+
+            // Comparative price bar meter
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(AppTheme.nestedSurface)
+                    Capsule()
+                        .fill(AppTheme.emerald.opacity(0.65))
+                        .frame(width: max(24, geo.size.width * barRatio))
+                }
+            }
+            .frame(height: 5)
+
+            HStack {
+                Button(action: onToggleExpand) {
+                    HStack(spacing: 5) {
                         PillTag(
                             text: quote.freshness == .liveCartBill ? "Live Bill" : "Estimated",
                             icon: quote.freshness == .liveCartBill ? "checkmark.seal.fill" : "clock",
-                            foreground: quote.freshness == .liveCartBill ? AppTheme.emerald : AppTheme.amber,
+                            foreground: quote.freshness == .liveCartBill ? AppTheme.savingsText : AppTheme.amber,
                             background: quote.freshness == .liveCartBill ? AppTheme.emeraldSoft : AppTheme.amberSoft
                         )
-                    }
-
-                    if quote.missingCount > 0 {
-                        Text("\(quote.missingCount) item\(quote.missingCount == 1 ? "" : "s") out of stock")
+                        Text(isExpanded ? "Hide fees" : "Fees")
                             .font(.caption2.weight(.semibold))
-                            .foregroundStyle(AppTheme.danger)
-                    } else if isWinner {
-                        Text("Best single-store total")
+                            .foregroundStyle(.secondary)
+                        Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
                             .font(.caption2.weight(.semibold))
-                            .foregroundStyle(AppTheme.emerald)
+                            .foregroundStyle(.secondary)
                     }
                 }
+                .buttonStyle(.plain)
 
-                Spacer(minLength: 8)
+                Spacer()
 
-                VStack(alignment: .trailing, spacing: 2) {
-                    Text(Currency.formatPaise(quote.breakdown.netPayablePaise))
-                        .font(.title3.weight(.bold))
-                        .monospacedDigit()
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                        .foregroundStyle(isWinner ? AppTheme.emerald : .primary)
-                    Button(action: onToggleExpand) {
-                        HStack(spacing: 2) {
-                            Text(isExpanded ? "Hide fees" : "Fee details")
-                            Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
-                        }
-                        .font(.caption2.weight(.semibold))
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                        .foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(.plain)
+                Button(action: onCheckout) {
+                    Text("Checkout")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(AppTheme.slate)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(AppTheme.nestedSurface, in: Capsule())
+                        .overlay(Capsule().strokeBorder(AppTheme.subtleBorder, lineWidth: 1))
                 }
-                .fixedSize(horizontal: true, vertical: false)
+                .buttonStyle(BouncyButtonStyle())
             }
 
-            if quote.breakdown.freeDeliveryGapPaise > 0 && quote.breakdown.itemsSubtotalPaise > 0 {
-                VStack(alignment: .leading, spacing: 4) {
-                    ProgressView(value: quote.breakdown.freeDeliveryProgress)
-                        .tint(AppTheme.emerald)
-                    Text("Add \(Currency.formatPaiseCompact(quote.breakdown.freeDeliveryGapPaise)) more for free delivery")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
+            if quote.missingCount > 0 {
+                Text("\(quote.missingCount) item\(quote.missingCount == 1 ? "" : "s") out of stock")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(AppTheme.danger)
             }
 
             if isExpanded {
                 VStack(spacing: 6) {
-                    Divider()
+                    Divider().overlay(AppTheme.subtleBorder)
                     feeRow("Items subtotal", quote.breakdown.itemsSubtotalPaise)
                     feeRow("Delivery fee", quote.breakdown.deliveryFeePaise, freeWhenZero: true)
                     feeRow("Handling fee", quote.breakdown.handlingFeePaise)
@@ -86,30 +116,15 @@ struct StoreRankCard: View {
                         feeRow("Wallet credit", -quote.breakdown.walletDiscountPaise, isCredit: true)
                     }
                 }
+                .padding(10)
+                .background(AppTheme.nestedSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
-
-            Button(action: onCheckout) {
-                HStack {
-                    Text("Checkout on \(quote.store.displayName)")
-                    Spacer()
-                    Image(systemName: "arrow.up.right")
-                }
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(isWinner ? .white : AppTheme.emerald)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .background(
-                    isWinner ? AppTheme.emerald : AppTheme.emeraldSoft,
-                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-                )
-            }
-            .buttonStyle(.plain)
         }
         .padding(14)
-        .background(AppTheme.cardBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .background(AppTheme.cardBackground, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(isWinner ? AppTheme.emerald.opacity(0.6) : .clear, lineWidth: 1.5)
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .strokeBorder(isWinner ? AppTheme.emerald : AppTheme.subtleBorder, lineWidth: isWinner ? 1.5 : 1)
         )
     }
 
@@ -122,16 +137,12 @@ struct StoreRankCard: View {
             if freeWhenZero && paise == 0 {
                 Text("FREE")
                     .font(.caption.weight(.bold))
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .foregroundStyle(AppTheme.emerald)
+                    .foregroundStyle(AppTheme.savingsText)
             } else {
                 Text(Currency.formatPaise(paise))
                     .font(.caption.weight(.medium))
                     .monospacedDigit()
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .foregroundStyle(isCredit ? AppTheme.emerald : .primary)
+                    .foregroundStyle(isCredit ? AppTheme.savingsText : AppTheme.slate)
             }
         }
     }
