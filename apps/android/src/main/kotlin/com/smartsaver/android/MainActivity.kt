@@ -73,7 +73,11 @@ import com.smartsaver.android.data.StoreCatalog
 import com.smartsaver.android.features.accounts.AccountSessionStore
 import com.smartsaver.android.features.accounts.AccountsScreen
 import com.smartsaver.android.features.accounts.AccountsViewModel
+import com.smartsaver.android.features.accounts.AndroidStoreSessionChecker
 import com.smartsaver.android.features.accounts.FullScreenStoreSignInOverlay
+import com.smartsaver.android.features.accounts.QuickOtpLoginOverlay
+import com.smartsaver.android.features.accounts.StoreSessionCleaner
+import com.smartsaver.android.features.accounts.StoreSignInChooserSheet
 import com.smartsaver.android.features.address.PinPickerScreen
 import com.smartsaver.android.features.address.PinPickerViewModel
 import com.smartsaver.android.features.basket.BasketScreen
@@ -98,7 +102,9 @@ import com.smartsaver.core.domain.CheckoutHandoffMode
 import com.smartsaver.core.domain.CheckoutHandoffResult
 import com.smartsaver.core.domain.CheckoutSyncOutcome
 import com.smartsaver.core.model.CartQuote
+import com.smartsaver.core.model.CartTransferMode
 import com.smartsaver.core.model.PlatformId
+import com.smartsaver.core.model.PreExistingCartPolicy
 import com.smartsaver.core.model.ProviderCartHandle
 import kotlinx.coroutines.launch
 
@@ -173,6 +179,11 @@ private fun SmartSaverRoot(
     var showCategoriesDirectory by remember { mutableStateOf(false) }
     var selectedCategory by remember { mutableStateOf<BrowseCategory?>(null) }
     var demoModeRef by remember { mutableStateOf(BuildConfig.DEFAULT_DEMO_MODE) }
+    var pendingNativeCheckoutQuote by remember { mutableStateOf<CartQuote?>(null) }
+
+    val storeSessionChecker = remember {
+        AndroidStoreSessionChecker(container.liveRuntime)
+    }
 
     val pinViewModel = remember {
         PinPickerViewModel(
@@ -194,22 +205,30 @@ private fun SmartSaverRoot(
                     container.securePreferences.incrementSessionGeneration(platformId)
 
                 override suspend fun clearCookies(platformId: PlatformId) {
-                    container.signOutLiveStore(platformId)
-                    val cookieManager = CookieManager.getInstance()
                     val origins = container.liveRuntime.currentConfig(platformId).allowedOrigins
-                    origins.forEach { origin ->
-                        val rawCookies = cookieManager.getCookie(origin).orEmpty()
-                        rawCookies.split(";").forEach { entry ->
-                            val name = entry.substringBefore("=").trim()
-                            if (name.isNotEmpty()) {
-                                cookieManager.setCookie(
-                                    origin,
-                                    "$name=; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Path=/",
-                                )
-                            }
-                        }
-                    }
-                    cookieManager.flush()
+                    StoreSessionCleaner.clearStoreSession(
+                        context = context,
+                        platformId = platformId,
+                        configuredOrigins = origins,
+                        hiddenWebViewWarmer = container.hiddenWebViewWarmer,
+                        signOutRuntime = { container.signOutLiveStore(platformId) },
+                    )
+                    val displayName = StoreCatalog.metadata(platformId).displayName
+                    Toast.makeText(
+                        context,
+                        "$displayName disconnected & cookies cleared",
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }
+
+                override suspend fun isSignedIn(platformId: PlatformId): Boolean =
+                    storeSessionChecker.isSignedIn(platformId, allowWebViewProbe = false)
+
+                override suspend fun getSavedPhoneNumber(): String? =
+                    container.securePreferences.getSavedLoginPhoneNumber()
+
+                override suspend fun savePhoneNumber(phone: String) {
+                    container.securePreferences.setSavedLoginPhoneNumber(phone)
                 }
             },
             scope = scope,
@@ -289,6 +308,12 @@ private fun SmartSaverRoot(
         }
     }
 
+    LaunchedEffect(activeTab) {
+        if (activeTab == AppTab.ACCOUNTS) {
+            accountsViewModel.refreshSessionStatus()
+        }
+    }
+
     LaunchedEffect(sharedQueryToken) {
         if (sharedQueryToken > 0L && !sharedQuery.isNullOrBlank()) {
             showPinPicker = false
@@ -347,6 +372,11 @@ private fun SmartSaverRoot(
                 val storeContext = pinViewModel.uiState.value.storeContexts[quote.platformId]
                     ?: StoreContext(platformId = quote.platformId, addressId = pin.addressId)
                 val desiredItems = buildDesiredItemsForQuote(quote)
+                val syncPolicy = if (config.capabilities.cartTransferMode == CartTransferMode.SERVER_REST) {
+                    PreExistingCartPolicy.REPLACED
+                } else {
+                    null
+                }
                 val syncOutcome = if (!isDemo && desiredItems.isNotEmpty()) {
                     container.createCheckoutSyncUseCase(false).syncSingleLane(
                         basketId = "active-${pin.pincode}",
@@ -354,6 +384,7 @@ private fun SmartSaverRoot(
                         items = desiredItems,
                         context = storeContext,
                         pin = pin,
+                        policy = syncPolicy,
                     )
                 } else {
                     null
@@ -375,61 +406,126 @@ private fun SmartSaverRoot(
                     clearIndexedDbBeforeLoad = webViewPayload?.clearIndexedDbBeforeLoad
                         ?: (quote.platformId == PlatformId.INSTAMART),
                     appHandoffNote = null,
-                    shareCartUrl = (syncOutcome as? CheckoutSyncOutcome.Synced)?.result?.shareCartUrl
-                        ?: fallbackUrl,
+                    shareCartUrl = (syncOutcome as? CheckoutSyncOutcome.Synced)?.result?.shareCartUrl,
                 )
                 context.startActivity(intent)
             }
         }
     }
 
-    val launchNativeCheckout: (CartQuote) -> Unit = { quote ->
+    fun executeNativeCheckout(quote: CartQuote, skipAuthCheck: Boolean = false) {
         val isDemo = searchViewModel.uiState.value.demoMode
-        val config = container.configsFor(isDemo)[quote.platformId]
-        if (config != null) {
-            scope.launch {
-                val pin = pinViewModel.uiState.value.selectedPin
-                val storeContext = pinViewModel.uiState.value.storeContexts[quote.platformId]
-                    ?: StoreContext(platformId = quote.platformId, addressId = pin.addressId)
-                val desiredItems = buildDesiredItemsForQuote(quote)
-                var shareCartError: String? = null
-                val shareCartUrl = if (!isDemo && desiredItems.isNotEmpty()) {
-                    val outcome = container.createCheckoutSyncUseCase(false).syncSingleLane(
-                        basketId = "active-${pin.pincode}",
-                        platformId = quote.platformId,
-                        items = desiredItems,
-                        context = storeContext,
-                        pin = pin,
-                    )
-                    when (outcome) {
-                        is CheckoutSyncOutcome.Synced -> {
-                            shareCartError = outcome.result.errorMessage
-                            outcome.result.shareCartUrl
-                        }
-                        is CheckoutSyncOutcome.Failed -> {
-                            shareCartError = outcome.reason
-                            null
-                        }
-                        else -> null
-                    }
+        val config = container.configsFor(isDemo)[quote.platformId] ?: return
+        val meta = StoreCatalog.metadata(quote.platformId)
+        scope.launch {
+            val isServerRest = config.capabilities.cartTransferMode == CartTransferMode.SERVER_REST
+            if (!isDemo && isServerRest && !skipAuthCheck) {
+                val signedIn = storeSessionChecker.isSignedIn(quote.platformId, allowWebViewProbe = true)
+                if (!signedIn) {
+                    pendingNativeCheckoutQuote = quote
+                    accountsViewModel.openCoachingSheet(quote.platformId)
+                    return@launch
                 } else {
-                    null
+                    accountsViewModel.confirmSignedIn(quote.platformId)
                 }
-                if (!isDemo && quote.platformId == PlatformId.BLINKIT && shareCartUrl.isNullOrBlank()) {
+            }
+
+            val pin = pinViewModel.uiState.value.selectedPin
+            val storeContext = pinViewModel.uiState.value.storeContexts[quote.platformId]
+                ?: StoreContext(platformId = quote.platformId, addressId = pin.addressId)
+            val desiredItems = buildDesiredItemsForQuote(quote)
+            var syncError: String? = null
+            var syncedSuccessfully = false
+            val shareCartUrl = if (!isDemo && desiredItems.isNotEmpty()) {
+                if (isServerRest) {
                     Toast.makeText(
                         context,
-                        shareCartError ?: "Could not create Blinkit share-cart link — opening Blinkit",
-                        Toast.LENGTH_LONG,
+                        "Syncing cart to ${meta.displayName}…",
+                        Toast.LENGTH_SHORT,
                     ).show()
                 }
-                val finalShareUrl = shareCartUrl ?: config.deepLinks.checkoutCandidates.firstOrNull()
-
-                CheckoutWebViewActivity.launchNativeHandoff(
-                    context = context,
+                val syncPolicy = if (isServerRest) PreExistingCartPolicy.REPLACED else null
+                val outcome = container.createCheckoutSyncUseCase(false).syncSingleLane(
+                    basketId = "active-${pin.pincode}",
                     platformId = quote.platformId,
-                    config = config,
-                    shareCartUrl = finalShareUrl,
+                    items = desiredItems,
+                    context = storeContext,
+                    pin = pin,
+                    policy = syncPolicy,
                 )
+                when (outcome) {
+                    is CheckoutSyncOutcome.Synced -> {
+                        syncedSuccessfully = outcome.result.synced
+                        syncError = outcome.result.errorMessage
+                        outcome.result.shareCartUrl
+                    }
+                    is CheckoutSyncOutcome.Failed -> {
+                        syncError = outcome.reason
+                        null
+                    }
+                    else -> null
+                }
+            } else {
+                null
+            }
+
+            if (!isDemo) {
+                when {
+                    quote.platformId == PlatformId.BLINKIT && shareCartUrl.isNullOrBlank() -> {
+                        Toast.makeText(
+                            context,
+                            syncError ?: "Could not create Blinkit share-cart link — opening Blinkit",
+                            Toast.LENGTH_LONG,
+                        ).show()
+                    }
+                    isServerRest && syncedSuccessfully -> {
+                        val tip = if (quote.platformId == PlatformId.INSTAMART) {
+                            "Synced to Instamart — open Cart in the app to checkout"
+                        } else {
+                            "Cart synced to ${meta.displayName}"
+                        }
+                        Toast.makeText(context, tip, Toast.LENGTH_LONG).show()
+                    }
+                    isServerRest && !syncError.isNullOrBlank() -> {
+                        Toast.makeText(
+                            context,
+                            "Cart sync issue (${meta.displayName}): $syncError",
+                            Toast.LENGTH_LONG,
+                        ).show()
+                    }
+                }
+            }
+
+            CheckoutWebViewActivity.launchNativeHandoff(
+                context = context,
+                platformId = quote.platformId,
+                config = config,
+                shareCartUrl = shareCartUrl,
+            )
+        }
+    }
+
+    val launchNativeCheckout: (CartQuote) -> Unit = { quote ->
+        executeNativeCheckout(quote, skipAuthCheck = false)
+    }
+
+    fun handleStoreSignInSuccess(platformId: PlatformId, savedPhone10: String? = null) {
+        CookieManager.getInstance().flush()
+        if (!savedPhone10.isNullOrBlank()) {
+            accountsViewModel.savePhoneNumber(savedPhone10)
+        }
+        accountsViewModel.confirmSignedIn(platformId)
+        val pending = pendingNativeCheckoutQuote?.takeIf { it.platformId == platformId }
+        if (pending != null) {
+            pendingNativeCheckoutQuote = null
+        }
+        scope.launch {
+            if (platformId == PlatformId.BLINKIT) {
+                runCatching { container.liveRuntime.refreshBlinkitTokens() }
+            }
+            basketViewModel.refreshComparison()
+            if (pending != null) {
+                executeNativeCheckout(pending, skipAuthCheck = true)
             }
         }
     }
@@ -437,7 +533,11 @@ private fun SmartSaverRoot(
     val scheme = MaterialTheme.colorScheme
     val colors = SmartSaverTheme.colors
     val view = LocalView.current
-    val isOverlayOpen = showPinPicker || selectedCategory != null || showCategoriesDirectory || accountsState.signInStore != null
+    val isOverlayOpen = showPinPicker ||
+        selectedCategory != null ||
+        showCategoriesDirectory ||
+        accountsState.signInStore != null ||
+        accountsState.quickOtpSignInStore != null
     val useDarkStatusBarIcons = !colors.isDark && (isOverlayOpen || activeTab != AppTab.HOME)
     if (!view.isInEditMode) {
         SideEffect {
@@ -635,6 +735,34 @@ private fun SmartSaverRoot(
             }
         }
 
+        accountsState.coachingStore?.let { platformId ->
+            StoreSignInChooserSheet(
+                platformId = platformId,
+                onDismiss = {
+                    pendingNativeCheckoutQuote = null
+                    accountsViewModel.dismissCoachingSheet()
+                },
+                onSelectQuickOtp = accountsViewModel::proceedToQuickOtpSignIn,
+                onSelectWebView = accountsViewModel::proceedToWebViewSignIn,
+            )
+        }
+
+        accountsState.quickOtpSignInStore?.let { platformId ->
+            QuickOtpLoginOverlay(
+                platformId = platformId,
+                initialPhoneNumber = accountsState.savedPhoneNumber,
+                selectedPin = pinState.selectedPin,
+                onDismiss = {
+                    pendingNativeCheckoutQuote = null
+                    accountsViewModel.dismissQuickOtpSignIn()
+                },
+                onFallbackToWebView = accountsViewModel::switchQuickOtpToWebViewSignIn,
+                onSignedIn = { savedPhone ->
+                    handleStoreSignInSuccess(platformId, savedPhone10 = savedPhone)
+                },
+            )
+        }
+
         accountsState.signInStore?.let { platformId ->
             val meta = StoreCatalog.metadata(platformId)
             FullScreenStoreSignInOverlay(
@@ -642,18 +770,12 @@ private fun SmartSaverRoot(
                 displayName = meta.displayName,
                 loginUrl = meta.loginUrl,
                 selectedPin = pinState.selectedPin,
-                onDismiss = accountsViewModel::dismissSignInSheet,
+                onDismiss = {
+                    pendingNativeCheckoutQuote = null
+                    accountsViewModel.dismissSignInSheet()
+                },
                 onConfirmSignedIn = {
-                    CookieManager.getInstance().flush()
-                    accountsViewModel.confirmSignedIn(platformId)
-                    if (platformId == PlatformId.BLINKIT) {
-                        scope.launch {
-                            runCatching { container.liveRuntime.refreshBlinkitTokens() }
-                            basketViewModel.refreshComparison()
-                        }
-                    } else {
-                        basketViewModel.refreshComparison()
-                    }
+                    handleStoreSignInSuccess(platformId)
                 },
             )
         }

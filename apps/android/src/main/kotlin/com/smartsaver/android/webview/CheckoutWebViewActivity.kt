@@ -566,44 +566,46 @@ class CheckoutWebViewActivity : ComponentActivity() {
             val shareCandidate = shareCartUrl?.takeIf {
                 it.isNotBlank() && isAllowedShareCartLink(platformId, config, it)
             }
-            val checkoutCandidates = buildList {
-                shareCandidate?.let(::add)
-                deepLinks.checkoutCandidates
-                    .filter { CompiledAllowlists.isOriginAllowed(platformId, it) }
-                    .forEach(::add)
-            }.distinct()
-
-            for (pkg in packages) {
-                for (candidate in checkoutCandidates) {
-                    if (tryStartViewIntent(context, candidate, pkg)) return true
-                }
-            }
-
-            for (candidate in checkoutCandidates) {
-                if (tryStartViewIntent(context, candidate, null)) return true
-            }
-
+            val allowedCheckoutCandidates = deepLinks.checkoutCandidates
+                .filter { CompiledAllowlists.isOriginAllowed(platformId, it) }
+                .distinct()
             val appHomeUrl = deepLinks.appHomeUrl?.takeIf {
                 CompiledAllowlists.isOriginAllowed(platformId, it)
             }
-            if (appHomeUrl != null) {
+
+            // 1. Dynamic share-cart deep links (e.g. Blinkit share-cart URL) take top priority.
+            if (shareCandidate != null) {
                 for (pkg in packages) {
-                    if (tryStartViewIntent(context, appHomeUrl, pkg)) return true
+                    if (tryStartViewIntent(context, shareCandidate, pkg)) return true
+                }
+                val isGenericWebCandidate = shareCandidate in allowedCheckoutCandidates ||
+                    shareCandidate == appHomeUrl ||
+                    shareCandidate == deepLinks.fallbackWebUrl
+                if (!isGenericWebCandidate && tryStartViewIntent(context, shareCandidate, null)) {
+                    return true
                 }
             }
 
+            // 2. Prefer launching an installed store app directly over opening the browser.
             for (pkg in packages) {
+                for (candidate in allowedCheckoutCandidates) {
+                    if (tryStartViewIntent(context, candidate, pkg)) return true
+                }
+                if (appHomeUrl != null && tryStartViewIntent(context, appHomeUrl, pkg)) {
+                    return true
+                }
                 val launchIntent = context.packageManager.getLaunchIntentForPackage(pkg)
                 if (launchIntent != null) {
-                    return try {
+                    try {
                         context.startActivity(launchIntent)
-                        true
+                        return true
                     } catch (_: ActivityNotFoundException) {
-                        false
+                        // Try next package candidate.
                     }
                 }
             }
 
+            // 3. No store app installed — offer Play Store listing, then browser fallback.
             val playStoreId = deepLinks.storeListingIds.android
             if (!playStoreId.isNullOrBlank()) {
                 if (tryStartViewIntent(context, "market://details?id=$playStoreId", null)) return true
@@ -614,7 +616,7 @@ class CheckoutWebViewActivity : ComponentActivity() {
 
             val fallbackWebUrl = deepLinks.fallbackWebUrl?.takeIf {
                 CompiledAllowlists.isOriginAllowed(platformId, it)
-            }
+            } ?: allowedCheckoutCandidates.firstOrNull()
             if (fallbackWebUrl != null) {
                 return tryStartViewIntent(context, fallbackWebUrl, null)
             }

@@ -107,4 +107,25 @@ class SecurePreferencesTest {
         assertEquals(AppThemeMode.SYSTEM, AppThemeMode.fromWireName("unexpected"))
         assertEquals(AppThemeMode.DARK, AppThemeMode.fromWireName("DARK"))
     }
+
+    @Test
+    fun savedLoginPhoneNumberNormalizesAndEncryptsAtRest() = runTest {
+        val store = InMemoryPreferencesDataStore()
+        val prefs = SecurePreferences(store, JvmAesGcmCipher())
+
+        assertNull(prefs.getSavedLoginPhoneNumber())
+
+        prefs.setSavedLoginPhoneNumber("+91 98765-43210")
+        assertEquals("9876543210", prefs.getSavedLoginPhoneNumber())
+
+        var rawStored: String? = null
+        store.updateData { current ->
+            rawStored = current.asMap().values.firstOrNull()?.toString()
+            current
+        }
+        assertNotEquals("9876543210", rawStored)
+
+        prefs.setSavedLoginPhoneNumber(null)
+        assertNull(prefs.getSavedLoginPhoneNumber())
+    }
 }
