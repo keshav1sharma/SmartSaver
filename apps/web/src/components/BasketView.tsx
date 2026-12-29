@@ -11,6 +11,7 @@ import type {
   LocalityOption,
   StoreConfigSummary,
 } from "../types/domain";
+import { StoreBadge, StoreLogo } from "./StoreLogo";
 
 const LIVE_BILL_STORES = new Set<CompareStoreId>(["blinkit", "zepto"]);
 
@@ -54,17 +55,20 @@ export function BasketView({
     return (
       <section className="view-section">
         <div className="empty-card">
-          <div className="empty-title">Your comparison basket is empty</div>
+          <div className="empty-icon-circle" aria-hidden="true">
+            🧺
+          </div>
+          <div className="empty-title">Your smart basket is empty</div>
           <p className="empty-copy">
-            Add groceries from Compare &amp; Search to see live fee-slab totals,
-            free-delivery gap nudges, and 2-store split savings.
+            Add groceries from Home or Compare to see exact store totals,
+            free-delivery nudges, and 2-store split savings.
           </p>
           <button
             type="button"
             className="btn-primary"
             onClick={onGoToCompare}
           >
-            Browse Groceries
+            Explore Deals &amp; Categories
           </button>
         </div>
       </section>
@@ -78,6 +82,7 @@ export function BasketView({
   );
 
   const bestSingle = breakdowns[0];
+  const runnerUps = breakdowns.slice(1);
   const pricedTotals = breakdowns
     .filter((b) => b.itemCount > 0)
     .map((b) => b.totalPaise);
@@ -90,80 +95,126 @@ export function BasketView({
   const splitPlan = optimizeTwoStoreSplit(basket, configsByStore);
   const handoffConfig = handoffStoreId ? configsByStore[handoffStoreId] : null;
 
+  const getStoreEta = (storeId: CompareStoreId): number | null => {
+    const inStockEtas = basket
+      .map((item) => item.product.offers[storeId])
+      .filter((offer) => offer?.inStock)
+      .map((offer) => offer.etaMinutes + etaDeltaMin);
+    return inStockEtas.length > 0 ? Math.max(...inStockEtas) : null;
+  };
+
+  const bestEta = getStoreEta(bestSingle.storeId);
+  const bestCfg = configsByStore[bestSingle.storeId];
+  const bestProgressPct = Math.min(
+    100,
+    Math.round(
+      (bestSingle.subtotalPaise * 100) /
+        Math.max(1, bestCfg.feeSlabs.freeDeliveryThresholdPaise)
+    )
+  );
+
   return (
     <section className="view-section">
       <div className="section-header-row">
         <div>
-          <h1 className="page-title">Basket &amp; Split-Cart Optimizer</h1>
+          <h1 className="page-title">Smart Basket</h1>
           <p className="page-subtitle">
-            All store totals include live delivery, small-cart, and handling
-            slabs computed in exact integer paise.
+            {basket.reduce((sum, i) => sum + i.quantity, 0)} items compared
+            across 4 stores
+            {locality ? ` · ${locality.area}` : ""} in exact integer paise.
           </p>
         </div>
-        <button
-          type="button"
-          className="btn-ghost"
-          onClick={onClearBasket}
-        >
+        <button type="button" className="btn-ghost" onClick={onClearBasket}>
           Clear Basket
         </button>
       </div>
 
       <div className="basket-layout">
-        <div className="basket-items-panel">
-          <h2 className="panel-title">
-            Basket Items ({basket.reduce((sum, i) => sum + i.quantity, 0)})
-          </h2>
-          <div className="basket-list">
-            {basket.map(({ product, quantity }) => (
-              <div key={product.id} className="basket-item-row">
-                <div className="basket-item-info">
-                  <div className="basket-item-title">{product.title}</div>
-                  <div className="basket-item-pack">{product.packSummary}</div>
-                </div>
-                <div className="basket-item-actions">
-                  <div className="qty-stepper">
-                    <button
-                      type="button"
-                      className="stepper-btn"
-                      onClick={() => onDecrementItem(product.id)}
-                      aria-label={`Decrease ${product.title}`}
-                    >
-                      −
-                    </button>
-                    <span className="stepper-value">{quantity}</span>
-                    <button
-                      type="button"
-                      className="stepper-btn"
-                      onClick={() => onIncrementItem(product.id)}
-                      aria-label={`Increase ${product.title}`}
-                    >
-                      +
-                    </button>
-                  </div>
-                  <button
-                    type="button"
-                    className="btn-remove"
-                    onClick={() => onRemoveItem(product.id)}
-                  >
-                    Remove
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-
         <div className="comparison-panel">
+          {/* Celebratory Best Single-Store Winner Hero Card */}
+          <div className="winner-hero-card">
+            <div className="winner-hero-top">
+              <span className="winner-eyebrow">★ BEST SINGLE STORE</span>
+              {bestEta !== null && (
+                <span className="winner-eta-pill">⚡ {bestEta} min</span>
+              )}
+            </div>
+
+            <div className="winner-hero-main">
+              <div className="winner-store-pill">
+                <StoreLogo storeId={bestSingle.storeId} size={26} />
+                <strong>{bestSingle.storeName}</strong>
+              </div>
+              <div className="winner-total-col">
+                <span className="winner-grand-total">
+                  {formatRupees(bestSingle.totalPaise)}
+                </span>
+                {bestSavingsVsHighestPaise > 0 && (
+                  <span className="winner-savings-pill">
+                    You save {formatRupees(bestSavingsVsHighestPaise)} vs highest
+                  </span>
+                )}
+              </div>
+            </div>
+
+            <div className="winner-fee-strip">
+              <div>
+                <span>Items</span>
+                <strong>{formatRupees(bestSingle.subtotalPaise)}</strong>
+              </div>
+              <div>
+                <span>Delivery</span>
+                <strong className={bestSingle.deliveryFeePaise === 0 ? "is-free" : ""}>
+                  {bestSingle.deliveryFeePaise === 0
+                    ? "FREE"
+                    : formatRupees(bestSingle.deliveryFeePaise)}
+                </strong>
+              </div>
+              <div>
+                <span>Handling</span>
+                <strong>
+                  {formatRupees(
+                    bestSingle.handlingFeePaise + bestSingle.smallCartFeePaise
+                  )}
+                </strong>
+              </div>
+            </div>
+
+            {bestSingle.freeDeliveryGapPaise > 0 && (
+              <div className="winner-nudge">
+                <div className="winner-nudge-track">
+                  <div
+                    className="winner-nudge-fill"
+                    style={{ width: `${bestProgressPct}%` }}
+                  />
+                </div>
+                <span>
+                  Add {formatRupees(bestSingle.freeDeliveryGapPaise)} more to
+                  unlock free delivery
+                </span>
+              </div>
+            )}
+
+            <button
+              type="button"
+              className="winner-cta-btn"
+              onClick={() => setHandoffStoreId(bestSingle.storeId)}
+            >
+              <StoreLogo storeId={bestSingle.storeId} size={20} />
+              <span>Checkout on {bestSingle.storeName} →</span>
+            </button>
+          </div>
+
+          {/* 2-Store Split-Cart Optimizer */}
           {splitPlan && (
             <div className="split-card">
               <div className="split-card-head">
                 <div>
                   <span className="split-eyebrow">
-                    2-Store Split-Cart Optimizer
+                    ✨ Split-Cart Optimizer
                   </span>
                   <h2 className="split-title">
-                    Save {formatRupees(splitPlan.savingsPaise)} vs{" "}
+                    Save {formatRupees(splitPlan.savingsPaise)} more vs{" "}
                     {STORE_METADATA[splitPlan.bestSingleStoreId].displayName}
                   </h2>
                 </div>
@@ -176,8 +227,15 @@ export function BasketView({
                   (leg) => (
                     <div key={leg.storeId} className="split-leg">
                       <div className="split-leg-head">
-                        <strong>{leg.storeName}</strong>
-                        <span>{formatRupees(leg.breakdown.totalPaise)}</span>
+                        <StoreBadge
+                          storeId={leg.storeId}
+                          mode="adaptive"
+                          logoSize={20}
+                          shortName
+                        />
+                        <span className="split-leg-total">
+                          {formatRupees(leg.breakdown.totalPaise)}
+                        </span>
                       </div>
                       <ul className="split-leg-items">
                         {leg.items.map((item) => (
@@ -194,7 +252,7 @@ export function BasketView({
                         className="btn-secondary"
                         onClick={() => setHandoffStoreId(leg.storeId)}
                       >
-                        Checkout {leg.storeName}
+                        Checkout {leg.storeName} →
                       </button>
                     </div>
                   )
@@ -210,43 +268,53 @@ export function BasketView({
             </div>
           )}
 
-          <h2 className="panel-title">Single-Store Total Comparison</h2>
+          {/* Runner-up Ranked Stores */}
+          <h2 className="panel-title">All {breakdowns.length} Stores Ranked</h2>
           <div className="store-totals-grid">
-            {breakdowns.map((b) => {
+            {runnerUps.map((b, idx) => {
               const cfg = configsByStore[b.storeId];
-              const isCheapest = b.storeId === bestSingle.storeId;
+              const deltaPaise = Math.max(0, b.totalPaise - minTotalPaise);
+              const barPct =
+                maxTotalPaise > 0
+                  ? Math.max(25, Math.round((b.totalPaise * 100) / maxTotalPaise))
+                  : 50;
               const freeThreshold = cfg.feeSlabs.freeDeliveryThresholdPaise;
               const progressPct = Math.min(
                 100,
                 Math.round((b.subtotalPaise * 100) / Math.max(1, freeThreshold))
               );
-              const inStockEtas = basket
-                .map((item) => item.product.offers[b.storeId])
-                .filter((offer) => offer?.inStock)
-                .map((offer) => offer.etaMinutes + etaDeltaMin);
-              const storeEtaMin =
-                inStockEtas.length > 0 ? Math.max(...inStockEtas) : null;
+              const storeEtaMin = getStoreEta(b.storeId);
               const isLiveBill = LIVE_BILL_STORES.has(b.storeId);
 
               return (
-                <div
-                  key={b.storeId}
-                  className={`store-total-card ${isCheapest ? "is-winner" : ""}`}
-                >
+                <div key={b.storeId} className="store-total-card">
                   <div className="store-total-head">
                     <div className="store-name-wrap">
-                      <span
-                        className="store-dot"
-                        style={{ backgroundColor: cfg.accentColor }}
+                      <span className="rank-chip">#{idx + 2}</span>
+                      <StoreBadge
+                        storeId={b.storeId}
+                        mode="adaptive"
+                        logoSize={22}
+                        shortName
                       />
-                      <strong>{b.storeName}</strong>
-                      {isCheapest && (
-                        <span className="best-badge">Lowest Total</span>
+                    </div>
+                    <div className="store-total-right">
+                      <span className="store-grand-total">
+                        {formatRupees(b.totalPaise)}
+                      </span>
+                      {deltaPaise > 0 && (
+                        <span className="delta-pill">
+                          +{formatRupees(deltaPaise)}
+                        </span>
                       )}
                     </div>
-                    <span className="store-grand-total">
-                      {formatRupees(b.totalPaise)}
-                    </span>
+                  </div>
+
+                  <div className="compare-meter-track">
+                    <div
+                      className="compare-meter-fill"
+                      style={{ width: `${barPct}%` }}
+                    />
                   </div>
 
                   <div className="store-meta-pills">
@@ -260,12 +328,6 @@ export function BasketView({
                     >
                       {isLiveBill ? "Live Bill" : "Est. Fees"}
                     </span>
-                    {isCheapest && bestSavingsVsHighestPaise > 0 && (
-                      <span className="savings-pill">
-                        Save {formatRupees(bestSavingsVsHighestPaise)} vs
-                        highest
-                      </span>
-                    )}
                   </div>
 
                   <div className="fee-lines">
@@ -309,7 +371,7 @@ export function BasketView({
 
                   <button
                     type="button"
-                    className={isCheapest ? "btn-primary" : "btn-secondary"}
+                    className="btn-secondary"
                     onClick={() => setHandoffStoreId(b.storeId)}
                   >
                     Checkout Handoff
@@ -317,6 +379,55 @@ export function BasketView({
                 </div>
               );
             })}
+          </div>
+        </div>
+
+        <div className="basket-items-panel">
+          <h2 className="panel-title">
+            Your Basket Items ({basket.reduce((sum, i) => sum + i.quantity, 0)})
+          </h2>
+          <div className="basket-list">
+            {basket.map(({ product, quantity }) => (
+              <div key={product.id} className="basket-item-row">
+                <div className="basket-item-left">
+                  <div className="basket-item-mono" aria-hidden="true">
+                    {product.brand.slice(0, 2).toUpperCase()}
+                  </div>
+                  <div className="basket-item-info">
+                    <div className="basket-item-title">{product.title}</div>
+                    <div className="basket-item-pack">{product.packSummary}</div>
+                  </div>
+                </div>
+                <div className="basket-item-actions">
+                  <div className="qty-stepper is-compact">
+                    <button
+                      type="button"
+                      className="stepper-btn"
+                      onClick={() => onDecrementItem(product.id)}
+                      aria-label={`Decrease ${product.title}`}
+                    >
+                      −
+                    </button>
+                    <span className="stepper-value">{quantity}</span>
+                    <button
+                      type="button"
+                      className="stepper-btn"
+                      onClick={() => onIncrementItem(product.id)}
+                      aria-label={`Increase ${product.title}`}
+                    >
+                      +
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn-remove"
+                    onClick={() => onRemoveItem(product.id)}
+                  >
+                    Remove
+                  </button>
+                </div>
+              </div>
+            ))}
           </div>
         </div>
       </div>
@@ -334,9 +445,12 @@ export function BasketView({
             onClick={(event) => event.stopPropagation()}
           >
             <div className="modal-head">
-              <h3 id="handoff-modal-title">
-                {handoffConfig.displayName} Checkout Handoff
-              </h3>
+              <div className="modal-title-wrap">
+                <StoreLogo storeId={handoffConfig.platformId} size={28} />
+                <h3 id="handoff-modal-title">
+                  {handoffConfig.displayName} Checkout Handoff
+                </h3>
+              </div>
               <button
                 type="button"
                 className="btn-ghost"
@@ -373,7 +487,7 @@ export function BasketView({
                 rel="noopener noreferrer"
                 className="btn-primary"
               >
-                Open {handoffConfig.displayName} Cart
+                Open {handoffConfig.displayName} Cart →
               </a>
             </div>
           </div>
