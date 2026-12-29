@@ -486,7 +486,14 @@ private fun SmartSaverRoot(
                 onConfirmSignedIn = {
                     CookieManager.getInstance().flush()
                     accountsViewModel.confirmSignedIn(platformId)
-                    basketViewModel.refreshComparison()
+                    if (platformId == PlatformId.BLINKIT) {
+                        scope.launch {
+                            runCatching { container.liveRuntime.refreshBlinkitTokens() }
+                            basketViewModel.refreshComparison()
+                        }
+                    } else {
+                        basketViewModel.refreshComparison()
+                    }
                 },
             )
         }

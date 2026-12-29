@@ -20,6 +20,13 @@ interface HiddenWebViewWarmer {
         timeoutMs: Long = 10_000L,
     ): WebViewFetchResponse? = null
 
+    suspend fun evaluateInPage(
+        platformId: PlatformId,
+        origin: String,
+        script: String,
+        timeoutMs: Long = 10_000L,
+    ): String? = null
+
     suspend fun dispose(platformId: PlatformId)
 
     suspend fun disposeAll()

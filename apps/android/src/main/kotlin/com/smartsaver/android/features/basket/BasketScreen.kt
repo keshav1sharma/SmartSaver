@@ -626,6 +626,18 @@ private fun FeeBreakdownTable(quote: CartQuote) {
         if (quote.fees.smallCartPaise > 0L) {
             FeeRow("Small cart fee", quote.fees.smallCartPaise)
         }
+        if (quote.fees.surgePaise > 0L) {
+            FeeRow("Surge fee", quote.fees.surgePaise)
+        }
+        if (quote.fees.slotPaise > 0L) {
+            FeeRow("Slot fee", quote.fees.slotPaise)
+        }
+        if (quote.fees.taxOnChargesPaise > 0L) {
+            FeeRow("Taxes on charges", quote.fees.taxOnChargesPaise)
+        }
+        if (quote.fees.otherPaise != 0L) {
+            FeeRow("Other charges", quote.fees.otherPaise)
+        }
         if (quote.walletCreditAppliedPaise > 0L) {
             FeeRow("Wallet credit", -quote.walletCreditAppliedPaise)
         }
