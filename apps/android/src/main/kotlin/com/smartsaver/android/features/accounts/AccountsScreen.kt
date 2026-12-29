@@ -2,7 +2,10 @@ package com.smartsaver.android.features.accounts
 
 import android.annotation.SuppressLint
 import android.net.Uri
+import android.webkit.CookieManager
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.BorderStroke
@@ -17,23 +20,30 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BrightnessAuto
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -47,6 +57,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -54,6 +65,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.smartsaver.android.data.BackendSyncUiState
 import com.smartsaver.android.data.StoreCatalog
 import com.smartsaver.android.ui.components.StatusPill
@@ -235,57 +248,17 @@ fun AccountsScreen(
 
     state.signInStore?.let { platformId ->
         val meta = StoreCatalog.metadata(platformId)
-        ModalBottomSheet(
-            onDismissRequest = viewModel::dismissSignInSheet,
-            containerColor = colors.cardSurface,
-            contentColor = scheme.onSurface,
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "${meta.displayName} Sign-In",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = scheme.onSurface,
-                    )
-                    StatusPill(
-                        text = "On-device only",
-                        containerColor = colors.savingsBg,
-                        contentColor = colors.savingsText,
-                    )
-                }
-                SignInWebViewBox(
-                    platformId = platformId,
-                    url = meta.loginUrl,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(340.dp),
-                )
-                Button(
-                    onClick = {
-                        viewModel.confirmSignedIn(platformId)
-                        onPreferencesChanged()
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = scheme.primary,
-                        contentColor = scheme.onPrimary,
-                    ),
-                ) {
-                    Text("I've signed in", style = MaterialTheme.typography.labelLarge)
-                }
-                Spacer(modifier = Modifier.height(12.dp))
-            }
-        }
+        FullScreenStoreSignInDialog(
+            platformId = platformId,
+            displayName = meta.displayName,
+            loginUrl = meta.loginUrl,
+            onDismiss = viewModel::dismissSignInSheet,
+            onConfirmSignedIn = {
+                CookieManager.getInstance().flush()
+                viewModel.confirmSignedIn(platformId)
+                onPreferencesChanged()
+            },
+        )
     }
 }
 
@@ -667,52 +640,194 @@ private fun StoreAccountCard(
     }
 }
 
+@Composable
+private fun FullScreenStoreSignInDialog(
+    platformId: PlatformId,
+    displayName: String,
+    loginUrl: String,
+    onDismiss: () -> Unit,
+    onConfirmSignedIn: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val colors = SmartSaverTheme.colors
+    var loadProgress by remember(platformId) { mutableIntStateOf(0) }
+    var webViewRef by remember(platformId) { mutableStateOf<WebView?>(null) }
+
+    Dialog(
+        onDismissRequest = {
+            val wv = webViewRef
+            if (wv != null && wv.canGoBack()) {
+                wv.goBack()
+            } else {
+                onDismiss()
+            }
+        },
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+        ),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(scheme.background)
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .imePadding(),
+        ) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                color = scheme.surface,
+            ) {
+                Column {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 4.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        IconButton(onClick = onDismiss) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Close sign-in",
+                                tint = scheme.onSurface,
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "$displayName Sign-In",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = scheme.onSurface,
+                            )
+                            Text(
+                                text = "On-device only · cookies never leave your phone",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.savingsText,
+                            )
+                        }
+                        IconButton(onClick = { webViewRef?.reload() }) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = "Reload page",
+                                tint = scheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    if (loadProgress in 1..99) {
+                        LinearProgressIndicator(
+                            progress = { loadProgress / 100f },
+                            modifier = Modifier.fillMaxWidth(),
+                            color = scheme.primary,
+                            trackColor = scheme.surfaceVariant,
+                        )
+                    }
+                    HorizontalDivider(color = scheme.outlineVariant)
+                }
+            }
+
+            SignInWebViewBox(
+                platformId = platformId,
+                url = loginUrl,
+                onProgressChanged = { progress -> loadProgress = progress },
+                onWebViewReady = { wv -> webViewRef = wv },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+            )
+
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                color = scheme.surface,
+            ) {
+                Column {
+                    HorizontalDivider(color = scheme.outlineVariant)
+                    Button(
+                        onClick = onConfirmSignedIn,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = scheme.primary,
+                            contentColor = scheme.onPrimary,
+                        ),
+                    ) {
+                        Text("I've signed in", style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+            }
+        }
+    }
+}
+
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 private fun SignInWebViewBox(
     platformId: PlatformId,
     url: String,
+    onProgressChanged: (Int) -> Unit = {},
+    onWebViewReady: (WebView?) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
-    val scheme = MaterialTheme.colorScheme
     val config = StoreCatalog.defaultConfigs[platformId]
     val allowedHosts = config?.allowedOrigins.orEmpty().mapNotNull { Uri.parse(it).host?.lowercase() }.toSet()
     val blockedSchemes = config?.webviewRules?.blockNavigationSchemes.orEmpty().map(String::lowercase).toSet()
 
-    Surface(
+    AndroidView(
         modifier = modifier,
-        shape = RoundedCornerShape(12.dp),
-        border = BorderStroke(1.dp, scheme.outlineVariant),
-    ) {
-        AndroidView(
-            factory = { context ->
-                WebView(context).apply {
-                    settings.javaScriptEnabled = true
-                    settings.domStorageEnabled = true
-                    webViewClient = object : WebViewClient() {
-                        override fun shouldOverrideUrlLoading(
-                            view: WebView?,
-                            request: WebResourceRequest?,
-                        ): Boolean {
-                            val targetUri = request?.url ?: return true
-                            val schemeName = targetUri.scheme?.lowercase().orEmpty()
-                            if (schemeName != "https" || schemeName in blockedSchemes) {
-                                return true
-                            }
+        factory = { context ->
+            WebView(context).apply {
+                settings.javaScriptEnabled = true
+                settings.domStorageEnabled = true
+                settings.useWideViewPort = true
+                settings.loadWithOverviewMode = true
+                settings.cacheMode = WebSettings.LOAD_DEFAULT
+                settings.allowFileAccess = false
+                settings.allowContentAccess = false
+                settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                settings.setSupportMultipleWindows(false)
+                settings.userAgentString = settings.userAgentString.replace("; wv", "")
+
+                CookieManager.getInstance().setAcceptCookie(true)
+                CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+
+                webChromeClient = object : WebChromeClient() {
+                    override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                        onProgressChanged(newProgress.coerceIn(0, 100))
+                    }
+                }
+                webViewClient = object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(
+                        view: WebView?,
+                        request: WebResourceRequest?,
+                    ): Boolean {
+                        val targetUri = request?.url ?: return true
+                        val schemeName = targetUri.scheme?.lowercase().orEmpty()
+                        if (schemeName != "https" || schemeName in blockedSchemes) {
+                            return true
+                        }
+                        if (request.isForMainFrame) {
                             val host = targetUri.host?.lowercase().orEmpty()
                             if (allowedHosts.isNotEmpty() && allowedHosts.none { host == it || host.endsWith(".$it") }) {
                                 return true
                             }
-                            return false
                         }
+                        return false
                     }
-                    loadUrl(url)
+
+                    override fun onPageFinished(view: WebView?, url: String?) {
+                        CookieManager.getInstance().flush()
+                    }
                 }
-            },
-            onRelease = { webView ->
-                webView.stopLoading()
-                webView.destroy()
-            },
-        )
-    }
+                onWebViewReady(this)
+                loadUrl(url)
+            }
+        },
+        onRelease = { webView ->
+            onWebViewReady(null)
+            webView.stopLoading()
+            webView.destroy()
+        },
+    )
 }
