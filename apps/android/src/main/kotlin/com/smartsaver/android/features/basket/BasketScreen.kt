@@ -5,6 +5,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -16,14 +17,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.ShoppingBasket
-import androidx.compose.material.icons.rounded.Verified
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -44,6 +48,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -53,9 +59,13 @@ import com.smartsaver.android.ui.components.EmptyStateCard
 import com.smartsaver.android.ui.components.EtaPill
 import com.smartsaver.android.ui.components.ProductThumbnail
 import com.smartsaver.android.ui.components.QuantityStepper
+import com.smartsaver.android.ui.components.RollingRupeeText
 import com.smartsaver.android.ui.components.SavingsPill
 import com.smartsaver.android.ui.components.StatusPill
-import com.smartsaver.android.ui.components.StoreChip
+import com.smartsaver.android.ui.components.StoreBadgeMode
+import com.smartsaver.android.ui.components.StoreIdentityChip
+import com.smartsaver.android.ui.components.StoreLogo
+import com.smartsaver.android.ui.components.bouncyClickable
 import com.smartsaver.android.ui.theme.SmartSaverTheme
 import com.smartsaver.android.ui.theme.tabularNums
 import com.smartsaver.core.model.AppHandoffSupport
@@ -70,18 +80,18 @@ fun BasketScreen(
     viewModel: BasketViewModel,
     onLaunchWebViewCheckout: (CartQuote) -> Unit = {},
     onLaunchNativeCheckout: (CartQuote) -> Unit = {},
+    onBrowseGroceries: () -> Unit = {},
 ) {
     val state by viewModel.uiState.collectAsState()
     val scheme = MaterialTheme.colorScheme
     val colors = SmartSaverTheme.colors
-    var collapsedWinner by remember { mutableStateOf<PlatformId?>(null) }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(scheme.background),
     ) {
-        // Header
+        // Crisp Top Header
         Surface(
             modifier = Modifier.fillMaxWidth(),
             color = scheme.surface,
@@ -96,7 +106,7 @@ fun BasketScreen(
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            text = "Basket Comparison",
+                            text = "Smart Basket",
                             style = MaterialTheme.typography.headlineLarge,
                             color = scheme.onSurface,
                         )
@@ -109,8 +119,8 @@ fun BasketScreen(
                     if (state.items.isNotEmpty()) {
                         OutlinedButton(
                             onClick = viewModel::clearBasket,
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, scheme.outlineVariant),
+                            shape = RoundedCornerShape(999.dp),
+                            border = BorderStroke(1.dp, colors.subtleBorder),
                             colors = ButtonDefaults.outlinedButtonColors(
                                 containerColor = colors.cardSurface,
                                 contentColor = scheme.onSurface,
@@ -121,7 +131,7 @@ fun BasketScreen(
                         }
                     }
                 }
-                HorizontalDivider(color = scheme.outlineVariant)
+                HorizontalDivider(color = colors.subtleBorder)
             }
         }
 
@@ -129,7 +139,7 @@ fun BasketScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .background(scheme.background),
-            contentPadding = PaddingValues(16.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 104.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             state.statusBanner?.let { banner ->
@@ -137,8 +147,8 @@ fun BasketScreen(
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         color = colors.savingsBg,
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, scheme.outlineVariant),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, colors.subtleBorder),
                     ) {
                         Row(
                             modifier = Modifier.padding(12.dp),
@@ -163,33 +173,108 @@ fun BasketScreen(
 
             if (state.items.isEmpty()) {
                 item {
-                    EmptyStateCard(
-                        icon = Icons.Rounded.ShoppingBasket,
-                        title = "Your basket is empty",
-                        subtitle = "Add items from Search to compare full cart totals, fees, and free-delivery gaps.",
-                    )
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        EmptyStateCard(
+                            icon = Icons.Rounded.ShoppingBasket,
+                            title = "Your smart basket is empty",
+                            subtitle = "Add groceries from Home or Compare to see exact store totals, live fees, and split-cart savings.",
+                        )
+                        Button(
+                            onClick = onBrowseGroceries,
+                            shape = RoundedCornerShape(999.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = scheme.primary,
+                                contentColor = scheme.onPrimary,
+                            ),
+                            contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
+                        ) {
+                            Text("Explore Deals & Categories", style = MaterialTheme.typography.labelLarge)
+                        }
+                    }
                 }
             } else {
-                // Items in Basket Card
+                val highestPayable = state.rankedQuotes.maxOfOrNull { it.netPayablePaise } ?: 0L
+                val bestQuote = state.bestQuote
+
+                // 1. Celebratory Best Single-Store Winner Hero Card
+                if (bestQuote != null) {
+                    val savingsVsWorst = (highestPayable - bestQuote.netPayablePaise).coerceAtLeast(0L)
+                    item(key = "winner_${bestQuote.platformId.wireName}") {
+                        WinnerHeroCard(
+                            quote = bestQuote,
+                            savingsVsWorstPaise = savingsVsWorst,
+                            onCheckout = { viewModel.openCheckoutSheet(bestQuote) },
+                        )
+                    }
+                }
+
+                // 2. Smart Split-Cart Bonus Optimizer Card
+                state.splitCartPlan
+                    ?.takeIf { it.savingsVsBestSinglePaise >= 1_000L && it.legs.size == 2 }
+                    ?.let { plan ->
+                        item(key = "split_plan") {
+                            SplitCartRecommendationCard(
+                                plan = plan,
+                                onCheckoutLeg = viewModel::openCheckoutSheet,
+                            )
+                        }
+                    }
+
+                // 3. Runner-up Ranked Stores
+                val runnerUps = state.rankedQuotes.filter { it.platformId != bestQuote?.platformId }
+                if (runnerUps.isNotEmpty()) {
+                    item {
+                        Text(
+                            text = "All ${state.rankedQuotes.size} Stores Ranked",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = scheme.onSurface,
+                        )
+                    }
+
+                    val minPayable = bestQuote?.netPayablePaise ?: 0L
+                    itemsIndexed(runnerUps, key = { _, q -> q.platformId.wireName }) { idx, quote ->
+                        val deltaPaise = (quote.netPayablePaise - minPayable).coerceAtLeast(0L)
+                        val ratio = if (highestPayable > 0L) {
+                            (quote.netPayablePaise.toFloat() / highestPayable.toFloat()).coerceIn(0.25f, 1f)
+                        } else {
+                            0.5f
+                        }
+                        val isExpanded = state.expandedQuoteStore == quote.platformId
+                        RunnerUpStoreCard(
+                            rank = idx + 2,
+                            quote = quote,
+                            deltaFromBestPaise = deltaPaise,
+                            barRatio = ratio,
+                            isExpanded = isExpanded,
+                            onToggleExpand = { viewModel.toggleQuoteExpanded(quote.platformId) },
+                            onCheckout = { viewModel.openCheckoutSheet(quote) },
+                        )
+                    }
+                }
+
+                // 4. Your Basket Items
                 item {
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         color = colors.cardSurface,
-                        shape = RoundedCornerShape(20.dp),
-                        border = BorderStroke(1.dp, scheme.outlineVariant),
-                        shadowElevation = if (colors.isDark) 0.dp else 1.dp,
+                        shape = RoundedCornerShape(22.dp),
+                        border = BorderStroke(1.dp, colors.subtleBorder),
+                        shadowElevation = if (colors.isDark) 0.dp else 1.5.dp,
                     ) {
                         Column(
                             modifier = Modifier.padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             Text(
-                                text = "Items in basket",
+                                text = "Your Basket Items (${state.totalItemCount})",
                                 style = MaterialTheme.typography.titleMedium,
                                 color = scheme.onSurface,
                             )
                             state.items.forEachIndexed { idx, item ->
-                                if (idx > 0) HorizontalDivider(color = scheme.outlineVariant)
+                                if (idx > 0) HorizontalDivider(color = colors.subtleBorder)
                                 val thumbUrl = item.knownOffersByPlatform.values
                                     .firstNotNullOfOrNull { it.imageUrl?.takeIf(String::isNotBlank) }
                                 Row(
@@ -207,7 +292,7 @@ fun BasketScreen(
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
                                             text = item.title,
-                                            style = MaterialTheme.typography.titleMedium,
+                                            style = MaterialTheme.typography.titleSmall,
                                             color = scheme.onSurface,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
@@ -229,60 +314,12 @@ fun BasketScreen(
                     }
                 }
 
-                // Split-Cart Recommendation Card
-                state.splitCartPlan
-                    ?.takeIf { it.savingsVsBestSinglePaise >= 1_000L && it.legs.size == 2 }
-                    ?.let { plan ->
-                        item {
-                            SplitCartRecommendationCard(
-                                plan = plan,
-                                onCheckoutLeg = viewModel::openCheckoutSheet,
-                            )
-                        }
-                    }
-
-                // Ranked Store Totals
-                if (state.rankedQuotes.isNotEmpty()) {
-                    item {
-                        Text(
-                            text = "Store totals (ranked lowest first)",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = scheme.onSurface,
-                        )
-                    }
-
-                    val highestPayable = state.rankedQuotes.maxOfOrNull { it.netPayablePaise } ?: 0L
-                    items(state.rankedQuotes, key = { it.platformId.wireName }) { quote ->
-                        val isBest = quote.platformId == state.bestQuote?.platformId
-                        val savingsVsWorst = (highestPayable - quote.netPayablePaise).coerceAtLeast(0L)
-                        val isExpanded = if (isBest && state.expandedQuoteStore == null) {
-                            collapsedWinner != quote.platformId
-                        } else {
-                            state.expandedQuoteStore == quote.platformId
-                        }
-                        StoreQuoteCard(
-                            quote = quote,
-                            isBest = isBest,
-                            savingsVsWorstPaise = if (isBest) savingsVsWorst else 0L,
-                            isExpanded = isExpanded,
-                            onToggleExpand = {
-                                if (isBest && state.expandedQuoteStore == null) {
-                                    collapsedWinner = if (collapsedWinner == quote.platformId) null else quote.platformId
-                                } else {
-                                    viewModel.toggleQuoteExpanded(quote.platformId)
-                                }
-                            },
-                            onCheckout = { viewModel.openCheckoutSheet(quote) },
-                        )
-                    }
-                }
-
                 item {
                     OutlinedButton(
                         onClick = viewModel::markOrderedAndClear,
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, scheme.outlineVariant),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, colors.subtleBorder),
                         colors = ButtonDefaults.outlinedButtonColors(
                             containerColor = colors.cardSurface,
                             contentColor = scheme.onSurface,
@@ -313,11 +350,17 @@ fun BasketScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = "Checkout with ${meta.displayName}",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = scheme.onSurface,
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        StoreLogo(platformId = quote.platformId, size = 30.dp)
+                        Text(
+                            text = "Checkout on ${meta.displayName}",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = scheme.onSurface,
+                        )
+                    }
                     Text(
                         text = PricingFormatter.formatInr(quote.netPayablePaise),
                         style = MaterialTheme.typography.headlineMedium.tabularNums(),
@@ -336,7 +379,7 @@ fun BasketScreen(
                         onLaunchWebViewCheckout(quote)
                     },
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = scheme.primary,
                         contentColor = scheme.onPrimary,
@@ -351,14 +394,20 @@ fun BasketScreen(
                             onLaunchNativeCheckout(quote)
                         },
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, scheme.outlineVariant),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, colors.subtleBorder),
                     ) {
-                        Text(
-                            text = "Open Native App (${meta.displayName})",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = scheme.primary,
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            StoreLogo(platformId = quote.platformId, size = 18.dp)
+                            Text(
+                                text = "Open ${meta.displayName} App",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = scheme.primary,
+                            )
+                        }
                     }
                 }
                 OutlinedButton(
@@ -367,8 +416,8 @@ fun BasketScreen(
                         viewModel.markOrderedAndClear()
                     },
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, scheme.outlineVariant),
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, colors.subtleBorder),
                 ) {
                     Text(
                         text = "Confirm & Mark Ordered",
@@ -383,6 +432,253 @@ fun BasketScreen(
 }
 
 @Composable
+private fun WinnerHeroCard(
+    quote: CartQuote,
+    savingsVsWorstPaise: Long,
+    onCheckout: () -> Unit,
+) {
+    val colors = SmartSaverTheme.colors
+    val meta = StoreCatalog.metadata(quote.platformId)
+    val gapPaise = quote.amountToFreeDeliveryPaise ?: 0L
+    val thresholdPaise = quote.freeDeliveryThresholdPaise ?: 19_900L
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        color = Color.Transparent,
+        shadowElevation = if (colors.isDark) 4.dp else 8.dp,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    Brush.linearGradient(
+                        listOf(
+                            colors.heroGradientStart,
+                            colors.heroGradientMid,
+                            colors.heroGradientEnd,
+                        ),
+                    ),
+                    shape = RoundedCornerShape(24.dp),
+                )
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            // Top badges row
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Surface(
+                    color = Color.White.copy(alpha = 0.16f),
+                    shape = RoundedCornerShape(999.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Star,
+                            contentDescription = null,
+                            tint = Color(0xFFFDE047),
+                            modifier = Modifier.size(13.dp),
+                        )
+                        Text(
+                            text = "BEST SINGLE STORE",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
+
+                quote.etaMinutes?.let { eta ->
+                    Surface(
+                        color = Color.White.copy(alpha = 0.16f),
+                        shape = RoundedCornerShape(999.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Bolt,
+                                contentDescription = null,
+                                tint = Color(0xFFA7F3D0),
+                                modifier = Modifier.size(13.dp),
+                            )
+                            Text(
+                                text = "$eta min",
+                                style = MaterialTheme.typography.labelSmall.tabularNums(),
+                                color = Color.White,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Store Logo + Name Pill vs Grand Total + Savings Badge
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Surface(
+                    color = Color.White,
+                    shape = RoundedCornerShape(14.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        StoreLogo(platformId = quote.platformId, size = 24.dp)
+                        Text(
+                            text = meta.displayName,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Color(0xFF111B15),
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
+
+                Column(
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    RollingRupeeText(
+                        amountPaise = quote.netPayablePaise,
+                        style = MaterialTheme.typography.displayMedium.copy(fontWeight = FontWeight.Bold),
+                        color = Color.White,
+                    )
+                    if (savingsVsWorstPaise > 0L) {
+                        SavingsPill(
+                            text = "You save ${PricingFormatter.formatInr(savingsVsWorstPaise)} vs highest",
+                            onDarkHero = true,
+                        )
+                    }
+                }
+            }
+
+            // Clean 3-column Fee Summary Strip
+            Surface(
+                color = Color.White.copy(alpha = 0.12f),
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 10.dp, horizontal = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                ) {
+                    HeroFeeStat(
+                        label = "Items",
+                        value = PricingFormatter.formatInr(quote.itemSubtotalPaise),
+                        modifier = Modifier.weight(1f),
+                    )
+                    HeroFeeStat(
+                        label = "Delivery",
+                        value = if (quote.fees.deliveryPaise == 0L) "FREE" else PricingFormatter.formatInr(quote.fees.deliveryPaise),
+                        highlight = quote.fees.deliveryPaise == 0L,
+                        modifier = Modifier.weight(1f),
+                    )
+                    val extraFees = quote.fees.handlingPaise + quote.fees.smallCartPaise
+                    HeroFeeStat(
+                        label = "Handling",
+                        value = if (extraFees == 0L) "₹0" else PricingFormatter.formatInr(extraFees),
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+
+            if (gapPaise > 0L && thresholdPaise > 0L) {
+                val progress = (quote.itemSubtotalPaise.toFloat() / thresholdPaise.toFloat()).coerceIn(0f, 1f)
+                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text(
+                        text = "Add ${PricingFormatter.formatInr(gapPaise)} more to unlock free delivery",
+                        style = MaterialTheme.typography.labelSmall.tabularNums(),
+                        color = Color(0xFFFEF3C7),
+                    )
+                    LinearProgressIndicator(
+                        progress = { progress },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(999.dp)),
+                        color = Color(0xFF5EEAD4),
+                        trackColor = Color.White.copy(alpha = 0.2f),
+                    )
+                }
+            }
+
+            // Primary High-Contrast White CTA
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .bouncyClickable(pressedScale = 0.98f, onClick = onCheckout),
+                color = Color.White,
+                shape = RoundedCornerShape(14.dp),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 13.dp, horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    StoreLogo(platformId = quote.platformId, size = 20.dp)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Checkout on ${meta.displayName}",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = Color(0xFF005B3C),
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                        contentDescription = null,
+                        tint = Color(0xFF005B3C),
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HeroFeeStat(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+    highlight: Boolean = false,
+) {
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = Color.White.copy(alpha = 0.72f),
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.titleSmall.tabularNums(),
+            color = if (highlight) Color(0xFF86EFAC) else Color.White,
+            fontWeight = FontWeight.Bold,
+        )
+    }
+}
+
+@Composable
 private fun SplitCartRecommendationCard(
     plan: SplitCartPlan,
     onCheckoutLeg: (CartQuote) -> Unit,
@@ -391,9 +687,9 @@ private fun SplitCartRecommendationCard(
     val colors = SmartSaverTheme.colors
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        color = colors.savingsBg,
+        color = colors.splitCardBg,
         shape = RoundedCornerShape(20.dp),
-        border = BorderStroke(2.dp, scheme.primary),
+        border = BorderStroke(1.2.dp, colors.splitCardBorder),
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -404,54 +700,86 @@ private fun SplitCartRecommendationCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Split across 2 stores",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = colors.savingsText,
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.AutoAwesome,
+                        contentDescription = null,
+                        tint = colors.marigoldAccent,
+                        modifier = Modifier.size(20.dp),
                     )
-                    Text(
-                        text = "Combined total ${PricingFormatter.formatInr(plan.combinedPayablePaise)}",
-                        style = MaterialTheme.typography.bodySmall.tabularNums(),
-                        color = scheme.onSurfaceVariant,
-                    )
+                    Column {
+                        Text(
+                            text = "Split-Cart Optimizer · Save ${PricingFormatter.formatInr(plan.savingsVsBestSinglePaise)} more",
+                            style = MaterialTheme.typography.titleSmall.tabularNums(),
+                            color = colors.amberText,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = "Combined total ${PricingFormatter.formatInr(plan.combinedPayablePaise)} across 2 stores",
+                            style = MaterialTheme.typography.bodySmall.tabularNums(),
+                            color = scheme.onSurfaceVariant,
+                        )
+                    }
                 }
-                Spacer(modifier = Modifier.width(8.dp))
-                SavingsPill(
-                    text = "Save ${PricingFormatter.formatInr(plan.savingsVsBestSinglePaise)}",
-                    icon = Icons.Rounded.Verified,
-                )
             }
 
             plan.legs.forEach { leg ->
-                val meta = StoreCatalog.metadata(leg.platformId)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(colors.cardSurface, RoundedCornerShape(12.dp))
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(colors.cardSurface)
+                        .padding(horizontal = 12.dp, vertical = 9.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Row(
+                        modifier = Modifier.weight(1f),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        StoreChip(platformId = leg.platformId)
+                        StoreIdentityChip(
+                            platformId = leg.platformId,
+                            mode = StoreBadgeMode.ADAPTIVE,
+                            logoSize = 20.dp,
+                            showContainer = false,
+                        )
                         Text(
                             text = "${leg.lineItems.size} item${if (leg.lineItems.size == 1) "" else "s"} · ${PricingFormatter.formatInr(leg.netPayablePaise)}",
                             style = MaterialTheme.typography.bodySmall.tabularNums(),
                             color = scheme.onSurface,
-                            fontWeight = FontWeight.Medium,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
                         )
                     }
-                    OutlinedButton(
-                        onClick = { onCheckoutLeg(leg) },
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, scheme.primary),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    Surface(
+                        modifier = Modifier.bouncyClickable { onCheckoutLeg(leg) },
+                        shape = RoundedCornerShape(999.dp),
+                        color = colors.savingsBg,
+                        border = BorderStroke(1.dp, scheme.primary.copy(alpha = 0.4f)),
                     ) {
-                        Text(meta.displayName, style = MaterialTheme.typography.labelSmall, color = scheme.primary)
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = "Checkout",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.savingsText,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                                contentDescription = null,
+                                tint = colors.savingsText,
+                                modifier = Modifier.size(12.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -460,10 +788,11 @@ private fun SplitCartRecommendationCard(
 }
 
 @Composable
-private fun StoreQuoteCard(
+private fun RunnerUpStoreCard(
+    rank: Int,
     quote: CartQuote,
-    isBest: Boolean,
-    savingsVsWorstPaise: Long,
+    deltaFromBestPaise: Long,
+    barRatio: Float,
     isExpanded: Boolean,
     onToggleExpand: () -> Unit,
     onCheckout: () -> Unit,
@@ -471,22 +800,17 @@ private fun StoreQuoteCard(
     val scheme = MaterialTheme.colorScheme
     val colors = SmartSaverTheme.colors
     val isLiveBill = quote.quoteFreshness == QuoteFreshness.LIVE_CART_BILL
-    val gapPaise = quote.amountToFreeDeliveryPaise ?: 0L
-    val thresholdPaise = quote.freeDeliveryThresholdPaise ?: 19_900L
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
         color = colors.cardSurface,
         shape = RoundedCornerShape(20.dp),
-        border = BorderStroke(
-            width = if (isBest) 2.dp else 1.dp,
-            color = if (isBest) scheme.primary else scheme.outlineVariant,
-        ),
+        border = BorderStroke(1.dp, colors.subtleBorder),
         shadowElevation = if (colors.isDark) 0.dp else 1.dp,
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -496,114 +820,118 @@ private fun StoreQuoteCard(
                 Row(
                     modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    StoreChip(platformId = quote.platformId)
-                    StatusPill(
-                        text = if (isLiveBill) "Live Bill" else "Estimated",
-                        containerColor = if (isLiveBill) colors.savingsBg else colors.infoBg,
-                        contentColor = if (isLiveBill) colors.savingsText else colors.infoText,
-                        roundedPill = false,
+                    Surface(
+                        color = colors.nestedSurface,
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.dp, colors.subtleBorder),
+                    ) {
+                        Text(
+                            text = "#$rank",
+                            style = MaterialTheme.typography.labelSmall.tabularNums(),
+                            color = scheme.onSurfaceVariant,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+                        )
+                    }
+                    StoreIdentityChip(
+                        platformId = quote.platformId,
+                        mode = StoreBadgeMode.ADAPTIVE,
+                        logoSize = 22.dp,
+                        showContainer = false,
+                        modifier = Modifier.weight(1f, fill = false),
                     )
                     quote.etaMinutes?.let { EtaPill(etaMinutes = it) }
                 }
+
                 Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = PricingFormatter.formatInr(quote.netPayablePaise),
-                    style = MaterialTheme.typography.headlineMedium.tabularNums(),
-                    color = if (isBest) colors.savingsText else scheme.onSurface,
-                    maxLines = 1,
-                    softWrap = false,
-                )
-            }
 
-            if (isBest && savingsVsWorstPaise > 0L) {
-                SavingsPill(
-                    text = "Best total · Save ${PricingFormatter.formatInr(savingsVsWorstPaise)}",
-                    icon = Icons.Rounded.Verified,
-                )
-            }
-
-            if (gapPaise > 0L && thresholdPaise > 0L) {
-                val progress = (quote.itemSubtotalPaise.toFloat() / thresholdPaise.toFloat()).coerceIn(0f, 1f)
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = "Add ${PricingFormatter.formatInr(gapPaise)} more for free delivery",
-                        style = MaterialTheme.typography.labelSmall.tabularNums(),
-                        color = colors.amberText,
-                    )
-                    LinearProgressIndicator(
-                        progress = { progress },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(6.dp)
-                            .clip(RoundedCornerShape(999.dp)),
-                        color = scheme.primary,
-                        trackColor = scheme.surfaceContainerHighest,
-                    )
-                }
-            }
-
-            if (!isBest || !isExpanded) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable(onClick = onToggleExpand)
-                        .padding(vertical = 2.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Text(
-                        text = if (isExpanded) "Hide fee breakdown" else "Show fee breakdown",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = scheme.onSurfaceVariant,
+                        text = PricingFormatter.formatInr(quote.netPayablePaise),
+                        style = MaterialTheme.typography.titleMedium.tabularNums(),
+                        color = scheme.onSurface,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
                     )
-                    Icon(
-                        imageVector = if (isExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                        contentDescription = null,
-                        tint = scheme.onSurfaceVariant,
-                    )
-                }
-            }
-
-            AnimatedVisibility(visible = isExpanded) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FeeBreakdownTable(quote = quote)
-                    if (isBest) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable(onClick = onToggleExpand),
-                            horizontalArrangement = Arrangement.End,
-                            verticalAlignment = Alignment.CenterVertically,
+                    if (deltaFromBestPaise > 0L) {
+                        Surface(
+                            color = colors.savingsBg,
+                            shape = RoundedCornerShape(999.dp),
                         ) {
                             Text(
-                                text = "Hide fee breakdown",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = scheme.onSurfaceVariant,
-                            )
-                            Icon(
-                                imageVector = Icons.Rounded.ExpandLess,
-                                contentDescription = null,
-                                tint = scheme.onSurfaceVariant,
-                                modifier = Modifier.size(16.dp),
+                                text = "+${PricingFormatter.formatInr(deltaFromBestPaise)}",
+                                style = MaterialTheme.typography.labelSmall.tabularNums(),
+                                color = colors.savingsText,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
                             )
                         }
                     }
                 }
             }
 
-            Button(
-                onClick = onCheckout,
+            // Comparative bar meter
+            LinearProgressIndicator(
+                progress = { barRatio },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(5.dp)
+                    .clip(RoundedCornerShape(999.dp)),
+                color = scheme.primary.copy(alpha = 0.65f),
+                trackColor = scheme.surfaceContainerHighest,
+            )
+
+            Row(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp),
-                contentPadding = PaddingValues(vertical = 12.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = if (isBest) scheme.primary else colors.runnerUpButtonBg,
-                    contentColor = if (isBest) scheme.onPrimary else colors.runnerUpButtonContent,
-                ),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Proceed to Checkout", style = MaterialTheme.typography.labelLarge)
+                Row(
+                    modifier = Modifier.clickable(onClick = onToggleExpand),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    StatusPill(
+                        text = if (isLiveBill) "Live Bill" else "Estimated",
+                        containerColor = if (isLiveBill) colors.savingsBg else colors.infoBg,
+                        contentColor = if (isLiveBill) colors.savingsText else colors.infoText,
+                        roundedPill = true,
+                    )
+                    Text(
+                        text = if (isExpanded) "Hide fees" else "Fees",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = scheme.onSurfaceVariant,
+                    )
+                    Icon(
+                        imageVector = if (isExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                        contentDescription = null,
+                        tint = scheme.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = onCheckout,
+                    shape = RoundedCornerShape(999.dp),
+                    border = BorderStroke(1.dp, colors.subtleBorder),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 5.dp),
+                ) {
+                    Text(
+                        text = "Checkout",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = scheme.onSurface,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+
+            AnimatedVisibility(visible = isExpanded) {
+                FeeBreakdownTable(quote = quote)
             }
         }
     }
@@ -616,7 +944,7 @@ private fun FeeBreakdownTable(quote: CartQuote) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(colors.nestedSurface, RoundedCornerShape(12.dp))
+            .background(colors.nestedSurface, RoundedCornerShape(14.dp))
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
@@ -629,7 +957,7 @@ private fun FeeBreakdownTable(quote: CartQuote) {
         if (quote.walletCreditAppliedPaise > 0L) {
             FeeRow("Wallet credit", -quote.walletCreditAppliedPaise)
         }
-        HorizontalDivider(color = scheme.outlineVariant, modifier = Modifier.padding(vertical = 2.dp))
+        HorizontalDivider(color = colors.subtleBorder, modifier = Modifier.padding(vertical = 2.dp))
         FeeRow("Net payable", quote.netPayablePaise, bold = true)
     }
 }

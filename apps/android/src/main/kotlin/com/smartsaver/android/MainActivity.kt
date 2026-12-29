@@ -1,32 +1,55 @@
 package com.smartsaver.android
 
+import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
 import android.webkit.CookieManager
 import android.widget.Toast
+import androidx.core.view.WindowCompat
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.platform.LocalView
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.CompareArrows
+import androidx.compose.material.icons.automirrored.rounded.CompareArrows
+import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Person
-import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.ShoppingBasket
+import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.ShoppingBasket
-import androidx.compose.material3.Badge
-import androidx.compose.material3.BadgedBox
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
-import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -37,9 +60,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import com.smartsaver.android.data.AppContainer
 import com.smartsaver.android.features.accounts.AccountSessionStore
 import com.smartsaver.android.features.accounts.AccountsScreen
@@ -48,9 +76,16 @@ import com.smartsaver.android.features.address.PinPickerScreen
 import com.smartsaver.android.features.address.PinPickerViewModel
 import com.smartsaver.android.features.basket.BasketScreen
 import com.smartsaver.android.features.basket.BasketViewModel
+import com.smartsaver.android.features.home.BrowseCategory
+import com.smartsaver.android.features.home.CategoriesDirectoryScreen
+import com.smartsaver.android.features.home.CategoryCatalog
+import com.smartsaver.android.features.home.CategoryDetailScreen
+import com.smartsaver.android.features.home.HomeScreen
+import com.smartsaver.android.features.home.HomeViewModel
 import com.smartsaver.android.features.search.SearchScreen
 import com.smartsaver.android.features.search.SearchViewModel
 import com.smartsaver.android.share.ShareTitleParser
+import com.smartsaver.android.ui.components.FloatingBasketBar
 import com.smartsaver.android.ui.theme.AppThemeMode
 import com.smartsaver.android.ui.theme.SmartSaverTheme
 import com.smartsaver.android.ui.theme.tabularNums
@@ -70,7 +105,8 @@ private enum class AppTab(
     val selectedIcon: ImageVector,
     val unselectedIcon: ImageVector,
 ) {
-    SEARCH("Search", Icons.Rounded.Search, Icons.Outlined.Search),
+    HOME("Home", Icons.Rounded.Home, Icons.Outlined.Home),
+    SEARCH("Compare", Icons.AutoMirrored.Rounded.CompareArrows, Icons.AutoMirrored.Outlined.CompareArrows),
     BASKET("Basket", Icons.Rounded.ShoppingBasket, Icons.Outlined.ShoppingBasket),
     ACCOUNTS("Accounts", Icons.Rounded.Person, Icons.Outlined.Person),
 }
@@ -130,8 +166,10 @@ private fun SmartSaverRoot(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var activeTab by remember { mutableStateOf(AppTab.SEARCH) }
+    var activeTab by remember { mutableStateOf(AppTab.HOME) }
     var showPinPicker by remember { mutableStateOf(false) }
+    var showCategoriesDirectory by remember { mutableStateOf(false) }
+    var selectedCategory by remember { mutableStateOf<BrowseCategory?>(null) }
     var demoModeRef by remember { mutableStateOf(BuildConfig.DEFAULT_DEMO_MODE) }
 
     val pinViewModel = remember {
@@ -203,16 +241,29 @@ private fun SmartSaverRoot(
     val basketState by basketViewModel.uiState.collectAsState()
     val backendState by container.backendState.collectAsState()
 
+    val homeViewModel = remember {
+        HomeViewModel(
+            searchUseCaseFactory = container::createSearchUseCase,
+            pinProvider = { pinViewModel.uiState.value.selectedPin },
+            storeContextsProvider = { pinViewModel.uiState.value.storeContexts },
+            sessionGenerationsProvider = { accountsViewModel.uiState.value.sessionGenerations() },
+            demoModeProvider = { searchViewModel.uiState.value.demoMode },
+            scope = scope,
+        )
+    }
+
     LaunchedEffect(Unit) {
         container.hydrateBackendUrlFromPrefs()
         runCatching { container.securePreferences.getSavedDeliveryPin() }
             .getOrNull()
             ?.let { savedPin -> pinViewModel.selectPin(savedPin) }
         container.refreshRemoteConfigs()
+        homeViewModel.refreshForContextChange()
     }
 
     LaunchedEffect(pinState.selectedPin) {
         container.updatePlacesBias(pinState.selectedPin)
+        homeViewModel.refreshForContextChange()
     }
 
     LaunchedEffect(searchState.demoMode) {
@@ -226,18 +277,34 @@ private fun SmartSaverRoot(
             pinViewModel.refreshCurrentPin()
             basketViewModel.refreshComparison()
         }
+        homeViewModel.refreshForContextChange()
+    }
+
+    LaunchedEffect(searchState.isLoading, searchState.cards, searchState.query) {
+        if (!searchState.isLoading && searchState.query.isNotBlank() && searchState.cards.isNotEmpty()) {
+            homeViewModel.recordRecentSearch(searchState.query, searchState.cards)
+        }
     }
 
     LaunchedEffect(sharedQueryToken) {
         if (sharedQueryToken > 0L && !sharedQuery.isNullOrBlank()) {
             showPinPicker = false
+            selectedCategory = null
+            showCategoriesDirectory = false
             activeTab = AppTab.SEARCH
             searchViewModel.submitSearch(sharedQuery)
         }
     }
 
-    BackHandler(enabled = showPinPicker) {
-        showPinPicker = false
+    BackHandler(enabled = showPinPicker || selectedCategory != null || showCategoriesDirectory) {
+        when {
+            showPinPicker -> showPinPicker = false
+            selectedCategory != null -> {
+                selectedCategory = null
+                homeViewModel.closeCategory()
+            }
+            showCategoriesDirectory -> showCategoriesDirectory = false
+        }
     }
 
     fun buildDesiredItemsForQuote(quote: CartQuote): List<DesiredCartItem> {
@@ -365,66 +432,31 @@ private fun SmartSaverRoot(
 
     val scheme = MaterialTheme.colorScheme
     val colors = SmartSaverTheme.colors
+    val view = LocalView.current
+    val isOverlayOpen = showPinPicker || selectedCategory != null || showCategoriesDirectory
+    val useDarkStatusBarIcons = !colors.isDark && (isOverlayOpen || activeTab != AppTab.HOME)
+    if (!view.isInEditMode) {
+        SideEffect {
+            val window = (view.context as? Activity)?.window ?: return@SideEffect
+            WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = useDarkStatusBarIcons
+        }
+    }
 
-    Scaffold(
-        containerColor = scheme.background,
-        bottomBar = {
-            if (!showPinPicker) {
-                Column {
-                    HorizontalDivider(color = scheme.outlineVariant)
-                    NavigationBar(
-                        containerColor = colors.navBarSurface,
-                        contentColor = scheme.onSurface,
-                    ) {
-                        AppTab.entries.forEach { tab ->
-                            val isSelected = activeTab == tab
-                            val icon = if (isSelected) tab.selectedIcon else tab.unselectedIcon
-                            NavigationBarItem(
-                                selected = isSelected,
-                                onClick = { activeTab = tab },
-                                colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = scheme.onSecondaryContainer,
-                                    selectedTextColor = scheme.primary,
-                                    indicatorColor = scheme.secondaryContainer,
-                                    unselectedIconColor = scheme.onSurfaceVariant,
-                                    unselectedTextColor = scheme.onSurfaceVariant,
-                                ),
-                                icon = {
-                                    if (tab == AppTab.BASKET && basketState.totalItemCount > 0) {
-                                        BadgedBox(
-                                            badge = {
-                                                Badge(
-                                                    containerColor = scheme.error,
-                                                    contentColor = scheme.onError,
-                                                ) {
-                                                    Text(
-                                                        text = basketState.totalItemCount.toString(),
-                                                        style = MaterialTheme.typography.labelSmall.tabularNums(),
-                                                    )
-                                                }
-                                            },
-                                        ) {
-                                            Icon(icon, contentDescription = tab.label)
-                                        }
-                                    } else {
-                                        Icon(icon, contentDescription = tab.label)
-                                    }
-                                },
-                                label = {
-                                    Text(
-                                        text = tab.label,
-                                        style = MaterialTheme.typography.labelSmall,
-                                    )
-                                },
-                            )
-                        }
-                    }
-                }
-            }
-        },
-    ) { innerPadding ->
-        Box(modifier = Modifier.padding(innerPadding)) {
-            if (showPinPicker) {
+    val highestPayable = basketState.rankedQuotes.maxOfOrNull { it.netPayablePaise } ?: 0L
+    val bestQuote = basketState.bestQuote
+    val liveSavingsPaise = if (bestQuote != null && highestPayable > bestQuote.netPayablePaise) {
+        highestPayable - bestQuote.netPayablePaise
+    } else {
+        0L
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(scheme.background),
+    ) {
+        if (showPinPicker) {
+            Box(modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBars)) {
                 PinPickerScreen(
                     viewModel = pinViewModel,
                     onBack = { showPinPicker = false },
@@ -434,36 +466,264 @@ private fun SmartSaverRoot(
                             runCatching { container.securePreferences.setSavedDeliveryPin(selectedPin) }
                         }
                         basketViewModel.refreshComparison()
+                        homeViewModel.refreshForContextChange()
                         showPinPicker = false
                     },
                 )
-            } else {
-                when (activeTab) {
-                    AppTab.SEARCH -> SearchScreen(
-                        viewModel = searchViewModel,
-                        basketViewModel = basketViewModel,
+            }
+        } else if (selectedCategory != null) {
+            val activeCat = selectedCategory!!
+            CategoryDetailScreen(
+                category = activeCat,
+                homeViewModel = homeViewModel,
+                basketViewModel = basketViewModel,
+                storeContexts = pinState.storeContexts,
+                demoMode = searchState.demoMode,
+                onBack = {
+                    selectedCategory = null
+                    homeViewModel.closeCategory()
+                },
+                onOpenSearch = { initialQuery ->
+                    selectedCategory = null
+                    showCategoriesDirectory = false
+                    homeViewModel.closeCategory()
+                    activeTab = AppTab.SEARCH
+                    searchViewModel.submitSearch(initialQuery)
+                },
+            )
+            // Keep Floating Smart Basket bar accessible while shopping a category
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(bottom = 14.dp),
+            ) {
+                FloatingBasketBar(
+                    visible = basketState.totalItemCount > 0,
+                    itemCount = basketState.totalItemCount,
+                    bestTotalPaise = bestQuote?.netPayablePaise ?: 0L,
+                    savingsPaise = liveSavingsPaise,
+                    bestPlatformId = bestQuote?.platformId,
+                    onOpenBasket = {
+                        selectedCategory = null
+                        showCategoriesDirectory = false
+                        homeViewModel.closeCategory()
+                        activeTab = AppTab.BASKET
+                    },
+                )
+            }
+        } else if (showCategoriesDirectory) {
+            CategoriesDirectoryScreen(
+                onBack = { showCategoriesDirectory = false },
+                onOpenSearch = {
+                    showCategoriesDirectory = false
+                    activeTab = AppTab.SEARCH
+                },
+                onSelectCategory = { cat ->
+                    selectedCategory = cat
+                    homeViewModel.openCategory(cat)
+                },
+            )
+        } else {
+            AnimatedContent(
+                targetState = activeTab,
+                transitionSpec = {
+                    fadeIn(tween(180)) togetherWith fadeOut(tween(140))
+                },
+                label = "main_tab_crossfade",
+                modifier = Modifier.fillMaxSize(),
+            ) { tab ->
+                when (tab) {
+                    AppTab.HOME -> HomeScreen(
                         selectedPin = pinState.selectedPin,
                         storeContexts = pinState.storeContexts,
+                        demoMode = searchState.demoMode,
+                        homeViewModel = homeViewModel,
+                        basketViewModel = basketViewModel,
+                        onToggleDemoMode = searchViewModel::toggleDemoMode,
                         onOpenPinPicker = { showPinPicker = true },
-                    )
-                    AppTab.BASKET -> BasketScreen(
-                        viewModel = basketViewModel,
-                        onLaunchWebViewCheckout = launchInAppCheckout,
-                        onLaunchNativeCheckout = launchNativeCheckout,
-                    )
-                    AppTab.ACCOUNTS -> AccountsScreen(
-                        viewModel = accountsViewModel,
-                        themeMode = themeMode,
-                        onThemeModeChange = onThemeModeChange,
-                        backendState = backendState,
-                        onSaveBackendUrl = { url ->
-                            scope.launch { container.updateBackendBaseUrl(url) }
+                        onOpenAccounts = { activeTab = AppTab.ACCOUNTS },
+                        onOpenAllCategories = { showCategoriesDirectory = true },
+                        onOpenCategory = { cat ->
+                            selectedCategory = cat
+                            homeViewModel.openCategory(cat)
                         },
-                        onRefreshBackend = {
-                            scope.launch { container.refreshRemoteConfigs() }
+                        onNavigateToSearch = { initialQuery ->
+                            activeTab = AppTab.SEARCH
+                            if (initialQuery.isNotBlank()) {
+                                searchViewModel.submitSearch(initialQuery)
+                            } else if (!searchState.hasSearched) {
+                                searchViewModel.submitSearch("")
+                            }
                         },
-                        onPreferencesChanged = basketViewModel::refreshComparison,
                     )
+                    AppTab.SEARCH -> Box(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
+                        SearchScreen(
+                            viewModel = searchViewModel,
+                            basketViewModel = basketViewModel,
+                            selectedPin = pinState.selectedPin,
+                            storeContexts = pinState.storeContexts,
+                            onOpenPinPicker = { showPinPicker = true },
+                        )
+                    }
+                    AppTab.BASKET -> Box(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
+                        BasketScreen(
+                            viewModel = basketViewModel,
+                            onLaunchWebViewCheckout = launchInAppCheckout,
+                            onLaunchNativeCheckout = launchNativeCheckout,
+                            onBrowseGroceries = { activeTab = AppTab.HOME },
+                        )
+                    }
+                    AppTab.ACCOUNTS -> Box(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
+                        AccountsScreen(
+                            viewModel = accountsViewModel,
+                            themeMode = themeMode,
+                            onThemeModeChange = onThemeModeChange,
+                            backendState = backendState,
+                            onSaveBackendUrl = { url ->
+                                scope.launch { container.updateBackendBaseUrl(url) }
+                            },
+                            onRefreshBackend = {
+                                scope.launch { container.refreshRemoteConfigs() }
+                            },
+                            onPreferencesChanged = basketViewModel::refreshComparison,
+                            selectedPin = pinState.selectedPin,
+                            onOpenPinPicker = { showPinPicker = true },
+                        )
+                    }
+                }
+            }
+
+            // Floating Basket Bar + Frosted Pill Navigation Dock with clean bottom fade scrim
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color.Transparent,
+                                scheme.background.copy(alpha = 0.88f),
+                                scheme.background,
+                            ),
+                        ),
+                    )
+                    .padding(top = 18.dp)
+                    .navigationBarsPadding()
+                    .padding(bottom = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                FloatingBasketBar(
+                    visible = activeTab == AppTab.HOME || activeTab == AppTab.SEARCH,
+                    itemCount = basketState.totalItemCount,
+                    bestTotalPaise = bestQuote?.netPayablePaise ?: 0L,
+                    savingsPaise = liveSavingsPaise,
+                    bestPlatformId = bestQuote?.platformId,
+                    onOpenBasket = { activeTab = AppTab.BASKET },
+                )
+
+                FloatingBotanicalNavBar(
+                    activeTab = activeTab,
+                    basketCount = basketState.totalItemCount,
+                    onSelectTab = { activeTab = it },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun FloatingBotanicalNavBar(
+    activeTab: AppTab,
+    basketCount: Int,
+    onSelectTab: (AppTab) -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val colors = SmartSaverTheme.colors
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp),
+        shape = RoundedCornerShape(999.dp),
+        color = colors.navBarSurface,
+        border = BorderStroke(1.dp, colors.navDockBorder),
+        shadowElevation = if (colors.isDark) 8.dp else 10.dp,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 6.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            AppTab.entries.forEach { tab ->
+                val isSelected = activeTab == tab
+                val pillBg by animateColorAsState(
+                    targetValue = if (isSelected) {
+                        if (colors.isDark) scheme.secondaryContainer else colors.savingsBg
+                    } else {
+                        Color.Transparent
+                    },
+                    animationSpec = tween(200),
+                    label = "nav_pill_bg",
+                )
+                val contentTint by animateColorAsState(
+                    targetValue = if (isSelected) scheme.primary else scheme.onSurfaceVariant,
+                    animationSpec = tween(200),
+                    label = "nav_tint",
+                )
+
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(pillBg)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                        ) { onSelectTab(tab) }
+                        .padding(vertical = 7.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Box {
+                            Icon(
+                                imageVector = if (isSelected) tab.selectedIcon else tab.unselectedIcon,
+                                contentDescription = tab.label,
+                                tint = contentTint,
+                                modifier = Modifier.size(21.dp),
+                            )
+                            if (tab == AppTab.BASKET && basketCount > 0) {
+                                Surface(
+                                    color = scheme.primary,
+                                    shape = CircleShape,
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(start = 12.dp),
+                                ) {
+                                    Text(
+                                        text = if (basketCount > 9) "9+" else basketCount.toString(),
+                                        style = MaterialTheme.typography.labelSmall.tabularNums(),
+                                        color = scheme.onPrimary,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 0.dp),
+                                    )
+                                }
+                            }
+                        }
+                        Text(
+                            text = tab.label,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = contentTint,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                            maxLines = 1,
+                        )
+                    }
                 }
             }
         }

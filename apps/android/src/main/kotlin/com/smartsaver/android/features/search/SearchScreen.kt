@@ -82,11 +82,17 @@ import com.smartsaver.android.data.StoreCatalog
 import com.smartsaver.android.features.basket.BasketViewModel
 import com.smartsaver.android.ui.components.EmptyStateCard
 import com.smartsaver.android.ui.components.EtaPill
+import com.smartsaver.android.ui.components.LivePulseDot
 import com.smartsaver.android.ui.components.ProductThumbnail
 import com.smartsaver.android.ui.components.QuantityStepper
 import com.smartsaver.android.ui.components.SavingsPill
+import com.smartsaver.android.ui.components.SkeletonShimmerCard
 import com.smartsaver.android.ui.components.StatusPill
+import com.smartsaver.android.ui.components.StoreBadgeMode
 import com.smartsaver.android.ui.components.StoreChip
+import com.smartsaver.android.ui.components.StoreIdentityChip
+import com.smartsaver.android.ui.components.StoreLogo
+import com.smartsaver.android.ui.components.bouncyClickable
 import com.smartsaver.android.ui.theme.SmartSaverTheme
 import com.smartsaver.android.ui.theme.tabularNums
 import com.smartsaver.core.connectors.DeliveryPin
@@ -191,27 +197,24 @@ fun SearchScreen(
                     // Live / Demo mode toggle pill
                     val isLive = !state.demoMode
                     Surface(
-                        modifier = Modifier.clickable(onClick = viewModel::toggleDemoMode),
+                        modifier = Modifier.bouncyClickable(onClick = viewModel::toggleDemoMode),
                         color = if (isLive) colors.savingsBg else colors.amberBg,
                         shape = RoundedCornerShape(999.dp),
-                        border = BorderStroke(1.dp, scheme.outlineVariant),
+                        border = BorderStroke(1.dp, colors.subtleBorder),
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(5.dp),
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(7.dp)
-                                    .background(
-                                        color = if (isLive) {
-                                            if (colors.isDark) scheme.primary else scheme.primaryContainer
-                                        } else {
-                                            colors.amberText
-                                        },
-                                        shape = CircleShape,
-                                    ),
+                            LivePulseDot(
+                                color = if (isLive) {
+                                    if (colors.isDark) scheme.primary else scheme.primaryContainer
+                                } else {
+                                    colors.amberText
+                                },
+                                size = 6.dp,
+                                animate = isLive,
                             )
                             Text(
                                 text = if (isLive) "Live Stores" else "Demo Data",
@@ -223,7 +226,7 @@ fun SearchScreen(
                         }
                     }
                 }
-                HorizontalDivider(color = scheme.outlineVariant)
+                HorizontalDivider(color = colors.subtleBorder)
             }
         }
 
@@ -231,7 +234,12 @@ fun SearchScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .background(scheme.background),
-            contentPadding = PaddingValues(16.dp),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = 14.dp,
+                bottom = if (basketState.totalItemCount > 0) 160.dp else 100.dp,
+            ),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             // Search Input
@@ -343,10 +351,11 @@ fun SearchScreen(
                                     border = BorderStroke(1.dp, scheme.outlineVariant),
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
                                     ) {
+                                        StoreLogo(platformId = platformId, size = 15.dp)
                                         Text(
                                             text = StoreCatalog.metadata(platformId).displayName,
                                             style = MaterialTheme.typography.labelSmall,
@@ -579,26 +588,32 @@ fun SearchScreen(
                                 }
                             }
 
-                            // Quick Provider Chips
+                            // Quick Provider Chips with provider logo
                             availableProviders.forEach { platformId ->
                                 val selected = platformId in state.filters.selectedProviders
                                 Surface(
-                                    modifier = Modifier.clickable { viewModel.toggleProviderFilter(platformId) },
+                                    modifier = Modifier.bouncyClickable { viewModel.toggleProviderFilter(platformId) },
                                     color = if (selected) colors.savingsBg else colors.cardSurface,
                                     shape = RoundedCornerShape(999.dp),
                                     border = BorderStroke(
                                         width = 1.dp,
-                                        color = if (selected) scheme.primary else scheme.outlineVariant,
+                                        color = if (selected) scheme.primary else colors.subtleBorder,
                                     ),
                                 ) {
-                                    Text(
-                                        text = StoreCatalog.metadata(platformId).displayName,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = if (selected) colors.savingsText else scheme.onSurface,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                                    )
+                                    Row(
+                                        modifier = Modifier.padding(start = 6.dp, end = 11.dp, top = 5.dp, bottom = 5.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        StoreLogo(platformId = platformId, size = 18.dp)
+                                        Text(
+                                            text = StoreCatalog.metadata(platformId).displayName,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = if (selected) colors.savingsText else scheme.onSurface,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                        )
+                                    }
                                 }
                             }
 
@@ -670,37 +685,8 @@ fun SearchScreen(
                     )
                 }
             } else if (state.isLoading && state.cards.isEmpty()) {
-                item {
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        color = colors.cardSurface,
-                        shape = RoundedCornerShape(20.dp),
-                        border = BorderStroke(1.dp, scheme.outlineVariant),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(20.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(20.dp),
-                                strokeWidth = 2.dp,
-                                color = scheme.primary,
-                            )
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(
-                                    text = "Comparing prices across stores...",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = scheme.onSurface,
-                                )
-                                Text(
-                                    text = "Waiting for all stores to respond so common items appear grouped together.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = scheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    }
+                items(3) {
+                    SkeletonShimmerCard()
                 }
             } else if (!state.isLoading && state.rawCards.isEmpty()) {
                 item {
@@ -1101,93 +1087,130 @@ private fun UnifiedProductCardItem(
                 }
             }
 
-            HorizontalDivider(color = scheme.outlineVariant)
+            HorizontalDivider(color = colors.subtleBorder)
 
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                displayOffers.forEach { unifiedOffer ->
-                    val offer = unifiedOffer.offer
-                    val badge = offerBadges[offer.platformId]
-                    val isHighlighted = badge != null || (inStockOffers.size == 1 && offer.inStock)
-                    val eta = resolveOfferEtaMinutes(offer.platformId, storeContexts)
-
+            // 2-column compact store comparison matrix with adaptive logo-first provider badges
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                displayOffers.chunked(2).forEach { pair ->
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(
-                                color = if (isHighlighted) colors.savingsBg else Color.Transparent,
-                                shape = RoundedCornerShape(12.dp),
-                            )
-                            .padding(horizontal = 12.dp, vertical = if (isHighlighted) 8.dp else 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                StoreChip(platformId = offer.platformId)
-                                EtaPill(etaMinutes = eta, tintedBackground = false)
-                            }
-                            if (
-                                offer.packText.isNotBlank() &&
+                        pair.forEach { unifiedOffer ->
+                            val offer = unifiedOffer.offer
+                            val badge = offerBadges[offer.platformId]
+                            val isHighlighted = badge != null || (inStockOffers.size == 1 && offer.inStock)
+                            val eta = resolveOfferEtaMinutes(offer.platformId, storeContexts)
+                            val hasPackDiff = offer.packText.isNotBlank() &&
                                 !offer.packText.equals(card.packSummary, ignoreCase = true) &&
                                 !PricingFormatter.areEquivalentPacks(offer.packText, card.packSummary)
+
+                            Surface(
+                                modifier = Modifier.weight(1f),
+                                color = if (isHighlighted) colors.savingsBg else colors.nestedSurface,
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(
+                                    width = if (isHighlighted) 1.3.dp else 1.dp,
+                                    color = if (isHighlighted) scheme.primary else colors.subtleBorder,
+                                ),
                             ) {
-                                Text(
-                                    text = offer.packText,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = colors.amberText,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        // Adaptive: shows logo + name when room permits, or crisp logo directly when tight
+                                        StoreIdentityChip(
+                                            platformId = offer.platformId,
+                                            mode = StoreBadgeMode.ADAPTIVE,
+                                            logoSize = 19.dp,
+                                            showContainer = false,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = "${eta}m",
+                                            style = MaterialTheme.typography.labelSmall.tabularNums(),
+                                            color = scheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                        )
+                                    }
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        if (offer.inStock) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                            ) {
+                                                Text(
+                                                    text = PricingFormatter.formatInr(offer.pricePaise),
+                                                    style = MaterialTheme.typography.titleMedium.tabularNums(),
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (isHighlighted) colors.savingsText else scheme.onSurface,
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                )
+                                                if (offer.mrpPaise > offer.pricePaise) {
+                                                    Text(
+                                                        text = PricingFormatter.formatInr(offer.mrpPaise),
+                                                        style = MaterialTheme.typography.labelSmall.tabularNums(),
+                                                        color = scheme.onSurfaceVariant,
+                                                        textDecoration = TextDecoration.LineThrough,
+                                                        maxLines = 1,
+                                                        softWrap = false,
+                                                    )
+                                                }
+                                            }
+                                            if (badge != null) {
+                                                Surface(
+                                                    color = scheme.primary,
+                                                    shape = RoundedCornerShape(999.dp),
+                                                ) {
+                                                    Text(
+                                                        text = badge.label,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = scheme.onPrimary,
+                                                        fontWeight = FontWeight.Bold,
+                                                        maxLines = 1,
+                                                        softWrap = false,
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                                                    )
+                                                }
+                                            }
+                                        } else {
+                                            Text(
+                                                text = "Out of stock",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = scheme.error,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                            )
+                                        }
+                                    }
+
+                                    if (hasPackDiff) {
+                                        Text(
+                                            text = offer.packText,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = colors.amberText,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
                             }
                         }
-
-                        Spacer(modifier = Modifier.width(8.dp))
-
-                        if (offer.inStock) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                if (badge != null) {
-                                    Text(
-                                        text = badge.label,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = colors.savingsText,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                    )
-                                }
-                                if (offer.mrpPaise > offer.pricePaise) {
-                                    Text(
-                                        text = PricingFormatter.formatInr(offer.mrpPaise),
-                                        style = MaterialTheme.typography.bodySmall.tabularNums(),
-                                        color = scheme.onSurfaceVariant,
-                                        textDecoration = TextDecoration.LineThrough,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                    )
-                                }
-                                Text(
-                                    text = PricingFormatter.formatInr(offer.pricePaise),
-                                    style = MaterialTheme.typography.titleMedium.tabularNums(),
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = if (isHighlighted) colors.savingsText else scheme.onSurface,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                )
-                            }
-                        } else {
-                            StatusPill(
-                                text = "Out of stock",
-                                containerColor = scheme.errorContainer,
-                                contentColor = scheme.onErrorContainer,
-                            )
+                        if (pair.size == 1) {
+                            Spacer(modifier = Modifier.weight(1f))
                         }
                     }
                 }
