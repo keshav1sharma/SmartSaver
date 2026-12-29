@@ -6,31 +6,31 @@ struct SplitCartCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: "sparkles")
+                    .font(.headline)
+                    .foregroundStyle(AppTheme.marigold)
                 VStack(alignment: .leading, spacing: 2) {
-                    Label("2-Store Split Saves \(Currency.formatPaiseCompact(plan.netSavingsPaise))", systemImage: "sparkles")
-                        .font(.headline)
-                        .foregroundStyle(.white)
+                    Text("Split-Cart Optimizer · Save \(Currency.formatPaiseCompact(plan.netSavingsPaise)) more")
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(AppTheme.amber)
                     Text("\(Currency.formatPaiseCompact(plan.splitTotalPaise)) split vs \(Currency.formatPaiseCompact(plan.singleStoreTotalPaise)) on \(plan.bestSingleStore.displayName)")
                         .font(.caption)
-                        .foregroundStyle(.white.opacity(0.85))
+                        .foregroundStyle(.secondary)
                 }
                 Spacer()
             }
 
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 legPill(plan.primaryLeg)
                 legPill(plan.secondaryLeg)
             }
         }
         .padding(14)
-        .background(
-            LinearGradient(
-                colors: [AppTheme.emerald, Color(red: 6 / 255, green: 95 / 255, blue: 70 / 255)],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            ),
-            in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+        .background(AppTheme.splitCardBg, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .strokeBorder(AppTheme.splitCardBorder, lineWidth: 1.2)
         )
     }
 
@@ -38,28 +38,26 @@ struct SplitCartCard: View {
         Button {
             onCheckoutStore(leg.store)
         } label: {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    Text(leg.store.displayName)
-                        .font(.caption.weight(.bold))
-                        .lineLimit(1)
-                    Spacer()
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 5) {
+                    StoreBadge(store: leg.store, mode: .adaptive, logoSize: 18, showContainer: false)
+                    Spacer(minLength: 2)
                     Text("\(leg.etaMinutes)m")
-                        .font(.caption2)
-                        .lineLimit(1)
-                        .opacity(0.85)
+                        .font(.caption2.weight(.semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
                 }
                 Text("\(leg.itemCount) item\(leg.itemCount == 1 ? "" : "s") · \(Currency.formatPaiseCompact(leg.breakdown.netPayablePaise))")
-                    .font(.caption2.weight(.semibold))
+                    .font(.caption2.weight(.bold))
                     .monospacedDigit()
+                    .foregroundStyle(AppTheme.slate)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.85)
             }
-            .foregroundStyle(.white)
             .padding(10)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.white.opacity(0.16), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .background(AppTheme.cardBackground, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).strokeBorder(AppTheme.subtleBorder, lineWidth: 1))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(BouncyButtonStyle())
     }
 }

@@ -1,5 +1,6 @@
 import { formatRupees } from "../lib/pricing";
 import type { BackendHealthState, StoreConfigSummary } from "../types/domain";
+import { StoreLogo } from "./StoreLogo";
 
 interface ConfigsViewProps {
   configs: StoreConfigSummary[];
@@ -41,6 +42,19 @@ export function ConfigsView({
         </div>
       </div>
 
+      <div className="privacy-banner">
+        <span className="privacy-shield" aria-hidden="true">
+          🛡️
+        </span>
+        <div>
+          <strong>100% On-Device Credential Isolation</strong>
+          <p>
+            Store sessions, delivery addresses, and cart quotes stay strictly on
+            your device — never uploaded to SmartSaver servers.
+          </p>
+        </div>
+      </div>
+
       <div className="health-banner">
         <div>
           <strong>Backend Health:</strong>{" "}
@@ -58,10 +72,7 @@ export function ConfigsView({
           <article key={cfg.platformId} className="config-card">
             <div className="config-card-head">
               <div className="store-name-wrap">
-                <span
-                  className="store-dot"
-                  style={{ backgroundColor: cfg.accentColor }}
-                />
+                <StoreLogo storeId={cfg.platformId} size={36} />
                 <div>
                   <h2 className="config-store-name">{cfg.displayName}</h2>
                   <code className="config-platform-id">{cfg.platformId}</code>

@@ -37,10 +37,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.BrightnessAuto
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.VerifiedUser
@@ -75,10 +77,12 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.smartsaver.android.data.BackendSyncUiState
 import com.smartsaver.android.data.StoreCatalog
 import com.smartsaver.android.ui.components.StatusPill
-import com.smartsaver.android.ui.components.StoreChip
+import com.smartsaver.android.ui.components.StoreLogo
+import com.smartsaver.android.ui.components.bouncyClickable
 import com.smartsaver.android.ui.theme.AppThemeMode
 import com.smartsaver.android.ui.theme.BotanicalMonoStyle
 import com.smartsaver.android.ui.theme.SmartSaverTheme
+import com.smartsaver.android.ui.theme.tabularNums
 import com.smartsaver.core.connectors.DeliveryPin
 import com.smartsaver.core.model.PlatformId
 import kotlinx.serialization.json.JsonNull
@@ -96,6 +100,8 @@ fun AccountsScreen(
     onSaveBackendUrl: (String) -> Unit = {},
     onRefreshBackend: () -> Unit = {},
     onPreferencesChanged: () -> Unit = {},
+    selectedPin: DeliveryPin? = null,
+    onOpenPinPicker: (() -> Unit)? = null,
 ) {
     val state by viewModel.uiState.collectAsState()
     val scheme = MaterialTheme.colorScheme
@@ -137,7 +143,7 @@ fun AccountsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .background(scheme.background),
-            contentPadding = PaddingValues(16.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 104.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item {
@@ -202,6 +208,74 @@ fun AccountsScreen(
                         onPreferencesChanged()
                     },
                 )
+            }
+
+            if (selectedPin != null && onOpenPinPicker != null) {
+                item {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .bouncyClickable(onClick = onOpenPinPicker),
+                        color = colors.cardSurface,
+                        shape = RoundedCornerShape(20.dp),
+                        border = BorderStroke(1.dp, colors.subtleBorder),
+                        shadowElevation = if (colors.isDark) 0.dp else 1.5.dp,
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Surface(
+                                color = colors.savingsBg,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.size(44.dp),
+                            ) {
+                                androidx.compose.foundation.layout.Box(
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.LocationOn,
+                                        contentDescription = null,
+                                        tint = scheme.primary,
+                                        modifier = Modifier.size(22.dp),
+                                    )
+                                }
+                            }
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Text(
+                                    text = "Delivery Pin",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = scheme.onSurface,
+                                )
+                                Text(
+                                    text = "${selectedPin.label} · ${selectedPin.pincode}",
+                                    style = MaterialTheme.typography.bodySmall.tabularNums(),
+                                    color = scheme.onSurfaceVariant,
+                                )
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            ) {
+                                Text(
+                                    text = "Change Pin",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = scheme.primary,
+                                )
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                                    contentDescription = null,
+                                    tint = scheme.primary,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -512,9 +586,9 @@ private fun StoreAccountCard(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    StoreChip(platformId = account.platformId)
+                    StoreLogo(platformId = account.platformId, size = 38.dp)
                     Column {
                         Text(
                             text = meta.displayName,

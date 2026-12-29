@@ -8,22 +8,28 @@ struct AccountsView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
+                    appearanceCard
                     privacyBanner
                     backendStatusCard
 
                     Text("Connected Stores")
-                        .font(.headline)
-                        .padding(.top, 4)
+                        .font(.headline.weight(.bold))
+                        .foregroundStyle(AppTheme.slate)
+                        .padding(.top, 2)
 
                     ForEach(StoreID.allCases) { store in
                         storeAccountCard(store)
                     }
+
+                    deliveryPinQuickCard
                 }
                 .padding(.horizontal, 16)
-                .padding(.vertical, 12)
+                .padding(.top, 12)
+                .padding(.bottom, 112)
             }
             .background(AppTheme.groupedBackground)
-            .navigationTitle("Accounts")
+            .navigationTitle("Store Accounts")
+            .navigationBarTitleDisplayMode(.inline)
             .onAppear {
                 if draftBackendURL.isEmpty {
                     draftBackendURL = appState.backendBaseURL
@@ -35,39 +41,75 @@ struct AccountsView: View {
                         Task { await appState.refreshBackendStatus() }
                     } label: {
                         Image(systemName: "arrow.clockwise")
+                            .foregroundStyle(AppTheme.emerald)
                     }
                 }
             }
         }
     }
 
+    private var appearanceCard: some View {
+        HStack(spacing: 4) {
+            ForEach(AppColorScheme.allCases) { scheme in
+                let isSelected = appState.colorSchemePreference == scheme
+                Button {
+                    withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
+                        appState.colorSchemePreference = scheme
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: scheme.iconName)
+                            .font(.caption.weight(.semibold))
+                        Text(scheme.label)
+                            .font(.caption.weight(.semibold))
+                    }
+                    .foregroundStyle(isSelected ? AppTheme.savingsText : .secondary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 9)
+                    .background(isSelected ? AppTheme.cardBackground : Color.clear, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            .strokeBorder(isSelected ? AppTheme.emerald : Color.clear, lineWidth: 1)
+                    )
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(4)
+        .background(AppTheme.nestedSurface, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).strokeBorder(AppTheme.subtleBorder, lineWidth: 1))
+    }
+
     private var privacyBanner: some View {
-        HStack(alignment: .top, spacing: 10) {
-            Image(systemName: "lock.shield.fill")
-                .font(.title3)
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: "checkmark.shield.fill")
+                .font(.title2)
                 .foregroundStyle(AppTheme.emerald)
             VStack(alignment: .leading, spacing: 3) {
-                Text("On-Device Credential Isolation")
-                    .font(.subheadline.weight(.semibold))
-                Text("Store cookies, auth tokens, delivery addresses, and cart quotes stay strictly on this iPhone. Only public catalog match requests reach SmartSaver.")
+                Text("100% On-Device Privacy")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(AppTheme.savingsText)
+                Text("Store cookies, auth tokens, delivery addresses, and cart quotes stay strictly on your phone.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(AppTheme.emeraldSoft, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .background(AppTheme.emeraldSoft, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(AppTheme.subtleBorder, lineWidth: 1))
     }
 
     private var backendStatusCard: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("Backend Control Plane")
-                    .font(.subheadline.weight(.semibold))
+                Text("Match & Config Server")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(AppTheme.slate)
                 Spacer()
                 switch appState.backendState {
                 case .checking:
-                    PillTag(text: "Checking...", foreground: .secondary, background: Color(.tertiarySystemFill))
+                    PillTag(text: "Checking...", foreground: .secondary, background: AppTheme.nestedSurface)
                 case .online(let db):
                     PillTag(text: "Online · DB \(db)", icon: "checkmark.circle.fill")
                 case .offline:
@@ -83,16 +125,17 @@ struct AccountsView: View {
                     .font(.caption)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 8)
-                    .background(AppTheme.groupedBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .background(AppTheme.nestedSurface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
 
                 Button("Save") {
                     Task { await appState.updateBackendBaseURL(draftBackendURL) }
                 }
-                .font(.caption.weight(.semibold))
+                .font(.caption.weight(.bold))
                 .foregroundStyle(.white)
-                .padding(.horizontal, 12)
+                .padding(.horizontal, 13)
                 .padding(.vertical, 8)
-                .background(AppTheme.emerald, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .background(AppTheme.emeraldStrong, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .buttonStyle(BouncyButtonStyle())
             }
 
             HStack(spacing: 16) {
@@ -102,7 +145,8 @@ struct AccountsView: View {
             }
         }
         .padding(14)
-        .background(AppTheme.cardBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .background(AppTheme.cardBackground, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(AppTheme.subtleBorder, lineWidth: 1))
     }
 
     private func metricColumn(title: String, value: String) -> some View {
@@ -113,6 +157,7 @@ struct AccountsView: View {
             Text(value)
                 .font(.caption.weight(.semibold))
                 .monospacedDigit()
+                .foregroundStyle(AppTheme.slate)
                 .lineLimit(1)
                 .minimumScaleFactor(0.85)
         }
@@ -124,25 +169,34 @@ struct AccountsView: View {
         let config = appState.configs[store] ?? ProviderConfigData.config(for: store)
 
         return VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                StoreBadge(store: store)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(account.isConnected ? "Connected on-device" : "Guest mode")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(account.isConnected ? AppTheme.emerald : .secondary)
-                    Text("Transfer: \(config.capabilities.cartTransferMode.replacingOccurrences(of: "_", with: " "))")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+            HStack(spacing: 12) {
+                StoreLogo(store: store, size: 38)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(store.displayName)
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(AppTheme.slate)
+                    HStack(spacing: 6) {
+                        Text(account.isConnected ? "Connected" : "Guest mode")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(account.isConnected ? AppTheme.savingsText : .secondary)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(account.isConnected ? AppTheme.emeraldSoft : AppTheme.nestedSurface, in: Capsule())
+                        Text(config.capabilities.cartTransferMode.replacingOccurrences(of: "_", with: " "))
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
                 }
                 Spacer()
                 Button {
                     appState.toggleConnection(for: store)
                 } label: {
                     Text(account.isConnected ? "Disconnect" : "Connect")
-                        .font(.caption.weight(.semibold))
+                        .font(.caption.weight(.bold))
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
-                        .foregroundStyle(account.isConnected ? AppTheme.danger : AppTheme.emerald)
+                        .foregroundStyle(account.isConnected ? AppTheme.danger : AppTheme.savingsText)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 6)
                         .background(
@@ -150,10 +204,10 @@ struct AccountsView: View {
                             in: Capsule()
                         )
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(BouncyButtonStyle())
             }
 
-            Divider()
+            Divider().overlay(AppTheme.subtleBorder)
 
             Toggle(isOn: Binding(
                 get: { appState.accounts[store]?.membershipActive ?? false },
@@ -161,12 +215,14 @@ struct AccountsView: View {
             )) {
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Free Delivery Membership")
-                        .font(.subheadline)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(AppTheme.slate)
                     Text("Waives delivery and small-cart fees")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
             }
+            .tint(AppTheme.emeraldStrong)
 
             Toggle(isOn: Binding(
                 get: { (appState.accounts[store]?.walletCreditPaise ?? 0) > 0 },
@@ -174,14 +230,52 @@ struct AccountsView: View {
             )) {
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Apply ₹25 Wallet Credit")
-                        .font(.subheadline)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(AppTheme.slate)
                     Text("Simulated on-device wallet balance")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
             }
+            .tint(AppTheme.emeraldStrong)
         }
         .padding(14)
-        .background(AppTheme.cardBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .background(AppTheme.cardBackground, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(AppTheme.subtleBorder, lineWidth: 1))
+    }
+
+    private var deliveryPinQuickCard: some View {
+        Button {
+            appState.showPinSheet = true
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "mappin.and.ellipse")
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(AppTheme.emerald)
+                    .frame(width: 44, height: 44)
+                    .background(AppTheme.emeraldSoft, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Delivery Pin")
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(AppTheme.slate)
+                    Text("\(appState.activePin.area), \(appState.activePin.pincode)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                HStack(spacing: 3) {
+                    Text("Change Pin")
+                        .font(.caption.weight(.bold))
+                    Image(systemName: "arrow.right")
+                        .font(.caption2.weight(.bold))
+                }
+                .foregroundStyle(AppTheme.emerald)
+            }
+            .padding(14)
+            .background(AppTheme.cardBackground, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(AppTheme.subtleBorder, lineWidth: 1))
+        }
+        .buttonStyle(BouncyButtonStyle())
     }
 }
