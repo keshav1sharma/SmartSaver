@@ -335,8 +335,11 @@ class BlinkitConnectorTest {
         assertEquals("https://blinkit.com/sc/shared-123", syncResult.shareCartUrl)
         val preloadJson = syncResult.localStoragePayload[BlinkitConnector.LOCAL_STORAGE_CART_KEY]
         assertNotNull(preloadJson)
-        val preloadItems = Json.parseToJsonElement(preloadJson).jsonObject["items"]!!.jsonArray
-        assertEquals("400101", preloadItems[0].jsonObject["product_id"]!!.jsonPrimitive.content)
+        val preloadObj = Json.parseToJsonElement(preloadJson).jsonObject
+        val preloadItems = preloadObj["items"]!!.jsonObject
+        assertEquals(400101, preloadItems["400101"]!!.jsonObject["product"]!!.jsonObject["product_id"]!!.jsonPrimitive.content.toInt())
+        assertEquals(2, preloadItems["400101"]!!.jsonObject["quantity"]!!.jsonPrimitive.content.toInt())
+        assertTrue(preloadObj.containsKey("cartItems"))
 
         val handoff = connector.buildCheckoutHandoff(syncResult, ctx)
         assertEquals(PlatformId.BLINKIT, handoff.platformId)

@@ -404,7 +404,7 @@ class ZeptoConnector(
         }
 
         val localStoragePayload = mapOf(
-            LOCAL_STORAGE_CART_KEY to buildLocalStorageCartJson(items, context.darkStoreId),
+            LOCAL_STORAGE_CART_KEY to buildLocalStorageCartJson(items),
         )
 
         return CheckoutSyncResult(
@@ -788,27 +788,42 @@ class ZeptoConnector(
         )
     }
 
-    private fun buildLocalStorageCartJson(items: List<DesiredCartItem>, defaultStoreId: String?): String {
+    private fun buildLocalStorageCartJson(items: List<DesiredCartItem>): String {
+        val timestampMs = nowMs()
+        val cartContent = buildJsonObject {
+            items.forEach { item ->
+                val handle = item.cartHandle as? ProviderCartHandle.Zepto
+                val variantId = handle?.productVariantId ?: item.catalogId
+                val storeProductId = handle?.storeProductId ?: item.catalogId
+                put(
+                    variantId,
+                    buildJsonObject {
+                        put("storeProductId", storeProductId)
+                        put("quantity", item.quantity)
+                        put("weightInGms", 0)
+                        put("price", (item.unitPricePaise / 100L).toInt())
+                        put("image", buildJsonObject {})
+                        put("title", "")
+                        put("productVariantId", variantId)
+                        put("discountApplicable", true)
+                        put("mrp", (item.mrpPaise / 100L).toInt())
+                        put("timestamp", timestampMs)
+                        put("superSaverSellingPrice", 0)
+                        put("zeptoNowSellingPrice", 0)
+                        put("quantityText", "")
+                    },
+                )
+            }
+        }
         val payload = buildJsonObject {
             put(
-                "items",
-                buildJsonArray {
-                    items.forEach { item ->
-                        val handle = item.cartHandle as? ProviderCartHandle.Zepto
-                        add(
-                            buildJsonObject {
-                                put("productVariantId", handle?.productVariantId ?: item.catalogId)
-                                put("storeProductId", handle?.storeProductId ?: item.catalogId)
-                                put("storeId", handle?.storeId ?: defaultStoreId.orEmpty())
-                                put("name", item.title)
-                                put("quantity", item.quantity)
-                                put("unitPricePaise", item.unitPricePaise)
-                                put("mrpPaise", item.mrpPaise)
-                            },
-                        )
-                    }
+                "state",
+                buildJsonObject {
+                    put("cartId", "")
+                    put("cartContent", cartContent)
                 },
             )
+            put("version", 0)
         }
         return json.encodeToString(JsonObject.serializer(), payload)
     }
@@ -848,7 +863,7 @@ class ZeptoConnector(
         const val BFF_BASE_URL = "https://bff-gateway.zepto.com"
         const val IMAGE_CDN_BASE = "https://cdn.zeptonow.com/production"
         const val DEFAULT_CHECKOUT_URL = "https://www.zepto.com/cart"
-        const val LOCAL_STORAGE_CART_KEY = "zepto_cart"
+        const val LOCAL_STORAGE_CART_KEY = "cart"
         const val MIN_APP_VERSION = "18.3.0"
 
         private const val COMPATIBLE_COMPONENTS_SEARCH =

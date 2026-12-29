@@ -10,6 +10,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Person
@@ -41,9 +42,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import com.smartsaver.android.data.AppContainer
+import com.smartsaver.android.data.StoreCatalog
 import com.smartsaver.android.features.accounts.AccountSessionStore
 import com.smartsaver.android.features.accounts.AccountsScreen
 import com.smartsaver.android.features.accounts.AccountsViewModel
+import com.smartsaver.android.features.accounts.FullScreenStoreSignInOverlay
 import com.smartsaver.android.features.address.PinPickerScreen
 import com.smartsaver.android.features.address.PinPickerViewModel
 import com.smartsaver.android.features.basket.BasketScreen
@@ -201,6 +204,7 @@ private fun SmartSaverRoot(
         )
     }
     val basketState by basketViewModel.uiState.collectAsState()
+    val accountsState by accountsViewModel.uiState.collectAsState()
     val backendState by container.backendState.collectAsState()
 
     LaunchedEffect(Unit) {
@@ -366,7 +370,8 @@ private fun SmartSaverRoot(
     val scheme = MaterialTheme.colorScheme
     val colors = SmartSaverTheme.colors
 
-    Scaffold(
+    Box(modifier = Modifier.fillMaxSize()) {
+        Scaffold(
         containerColor = scheme.background,
         bottomBar = {
             if (!showPinPicker) {
@@ -466,6 +471,23 @@ private fun SmartSaverRoot(
                     )
                 }
             }
+        }
+        }
+
+        accountsState.signInStore?.let { platformId ->
+            val meta = StoreCatalog.metadata(platformId)
+            FullScreenStoreSignInOverlay(
+                platformId = platformId,
+                displayName = meta.displayName,
+                loginUrl = meta.loginUrl,
+                selectedPin = pinState.selectedPin,
+                onDismiss = accountsViewModel::dismissSignInSheet,
+                onConfirmSignedIn = {
+                    CookieManager.getInstance().flush()
+                    accountsViewModel.confirmSignedIn(platformId)
+                    basketViewModel.refreshComparison()
+                },
+            )
         }
     }
 }

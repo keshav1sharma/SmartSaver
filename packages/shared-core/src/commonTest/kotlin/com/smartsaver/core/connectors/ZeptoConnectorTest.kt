@@ -504,7 +504,13 @@ class ZeptoConnectorTest {
         val syncResult = connector.syncCheckoutCart(listOf(item), PreExistingCartPolicy.REPLACED, null, ctx, pin)
         assertTrue(syncResult.synced)
         assertNull(syncResult.shareCartUrl)
-        assertTrue(syncResult.localStoragePayload.containsKey(ZeptoConnector.LOCAL_STORAGE_CART_KEY))
+        val preloadJson = syncResult.localStoragePayload[ZeptoConnector.LOCAL_STORAGE_CART_KEY]
+        assertNotNull(preloadJson)
+        assertEquals("cart", ZeptoConnector.LOCAL_STORAGE_CART_KEY)
+        val cartContent = Json.parseToJsonElement(preloadJson).jsonObject["state"]!!
+            .jsonObject["cartContent"]!!.jsonObject
+        assertTrue(cartContent.containsKey("pv-123"))
+        assertEquals("sp-456", cartContent["pv-123"]!!.jsonObject["storeProductId"]!!.jsonPrimitive.content)
 
         val handoff = connector.buildCheckoutHandoff(syncResult, ctx)
         assertEquals(PlatformId.ZEPTO, handoff.platformId)
