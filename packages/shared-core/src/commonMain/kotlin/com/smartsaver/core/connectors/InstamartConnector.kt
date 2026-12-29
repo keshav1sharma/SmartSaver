@@ -77,54 +77,24 @@ class InstamartConnector(
                 put("is_pre_search_tag", false)
             }.toString()
 
-            suspend fun buildSearchHeaders(): Map<String, String> {
-                val cookies = parseCookies(cookieBridge.getCookieHeader(ORIGIN))
-                val rawDeviceId = cookies["deviceId"] ?: cookies["_device_id"] ?: cookies["sw_device_id"]
-                val deviceId = rawDeviceId
-                    ?.removePrefix("s%3A")
-                    ?.removePrefix("s:")
-                    ?.substringBefore('.')
-                    ?.takeIf { it.isNotBlank() }
-                return buildMap {
-                    putAll(defaultHeaders())
-                    put("priority", "u=4")
-                    if (!deviceId.isNullOrBlank()) {
-                        put("x-device-id", deviceId)
-                    }
-                }
-            }
-
             suspend fun tryWebViewSearch(fallbackStoreId: String?): List<StoreOffer>? {
                 val webResp = sessionGate.fetchInPage(
                     platformId = platformId,
                     origin = ORIGIN,
                     url = SEARCH_URL,
                     method = "POST",
-                    headers = buildSearchHeaders(),
+                    headers = buildInstamartHeaders(),
                     body = body,
                 ) ?: return null
                 if (webResp.statusCode != 200) return null
                 if (isBodyRateLimited(webResp.body)) {
-                    val locBody = buildJsonObject {
-                        put(
-                            "data",
-                            buildJsonObject {
-                                put("lat", round7(pin.lat))
-                                put("lng", round7(pin.lng))
-                                put("address", pin.formattedAddress)
-                                put("addressId", pin.addressId)
-                                put("annotation", pin.label)
-                                put("name", pin.label)
-                                put("clientId", "INSTAMART-APP")
-                            },
-                        )
-                    }.toString()
+                    val locBody = buildSelectLocationBody(pin)
                     val locResp = sessionGate.fetchInPage(
                         platformId = platformId,
                         origin = ORIGIN,
                         url = SELECT_LOCATION_URL,
                         method = "POST",
-                        headers = buildSearchHeaders(),
+                        headers = buildInstamartHeaders(),
                         body = locBody,
                     )
                     val refreshedId = locResp?.takeIf { it.statusCode == 200 }
@@ -135,7 +105,7 @@ class InstamartConnector(
                         origin = ORIGIN,
                         url = SEARCH_URL,
                         method = "POST",
-                        headers = buildSearchHeaders(),
+                        headers = buildInstamartHeaders(),
                         body = body,
                     ) ?: return null
                     if (retryResp.statusCode != 200 || isBodyRateLimited(retryResp.body)) return null
@@ -148,12 +118,12 @@ class InstamartConnector(
 
             tryWebViewSearch(context.darkStoreId)?.takeIf { it.isNotEmpty() }?.let { return@execute it }
 
-            val headers = buildSearchHeaders()
+            val headers = buildInstamartHeaders()
             val response = try {
                 val first = httpClient.post(SEARCH_URL, body = body, headers = headers)
                 if (first.statusCode == HTTP_TOO_MANY_REQUESTS || isBodyRateLimited(first.body)) {
                     val refreshedContext = runCatching { selectLocation(pin) }.getOrNull()
-                    val retryHeaders = buildSearchHeaders()
+                    val retryHeaders = buildInstamartHeaders()
                     val retried = httpClient.post(SEARCH_URL, body = body, headers = retryHeaders)
                     return@execute parseSearchOffers(retried.body, refreshedContext?.darkStoreId ?: context.darkStoreId)
                 }
@@ -162,7 +132,7 @@ class InstamartConnector(
                 if (e.statusCode != HTTP_TOO_MANY_REQUESTS) throw e
                 challengeRecovery?.reset(platformId)
                 val refreshedContext = runCatching { selectLocation(pin) }.getOrNull()
-                val retryHeaders = buildSearchHeaders()
+                val retryHeaders = buildInstamartHeaders()
                 val retried = httpClient.post(SEARCH_URL, body = body, headers = retryHeaders)
                 return@execute parseSearchOffers(retried.body, refreshedContext?.darkStoreId ?: context.darkStoreId)
             }
@@ -198,18 +168,37 @@ class InstamartConnector(
                 errorMessage = "Refusing to sync or clear Instamart cart with empty items",
             )
         }
-        sessionGate.ensureWarmed(platformId, activeWarmMode(), ORIGIN)
+        val warmMode = activeWarmMode()
+        if (!sessionGate.isWarmed(platformId)) {
+            injectLocationCookies(pin, expireWaf = false)
+        }
+        sessionGate.ensureWarmed(platformId, warmMode, ORIGIN)
 
-        val headers = defaultHeaders() + ("priority" to "u=4")
-        if (policy == PreExistingCartPolicy.REPLACED) {
-            httpClient.post(
-                url = CART_CLEAR_URL,
-                body = """{"source":"USER_INITIATED"}""",
-                headers = headers,
-            )
+        var effectiveContext = context
+        var fallbackStoreId = effectiveContext.darkStoreId?.toLongOrNull() ?: 0L
+        val hasExplicitStoreId = items.any { item ->
+            val handle = item.cartHandle as? ProviderCartHandle.Instamart
+            (handle?.storeId?.toLongOrNull() ?: 0L) > 0L
+        }
+        if (fallbackStoreId == 0L && !hasExplicitStoreId) {
+            val refreshed = runCatching { selectLocationViaBestTransport(pin) }.getOrNull()
+            if (refreshed != null) {
+                effectiveContext = refreshed
+                fallbackStoreId = refreshed.darkStoreId?.toLongOrNull() ?: 0L
+            }
         }
 
-        val fallbackStoreId = context.darkStoreId?.toLongOrNull() ?: 0L
+        val headers = buildInstamartHeaders()
+        if (policy == PreExistingCartPolicy.REPLACED) {
+            runCatching {
+                postInstamartJson(
+                    url = CART_CLEAR_URL,
+                    body = """{"source":"USER_INITIATED"}""",
+                    headers = headers,
+                )
+            }
+        }
+
         var primaryStoreId = fallbackStoreId
         val storeIds = linkedSetOf<Long>()
 
@@ -247,35 +236,58 @@ class InstamartConnector(
         }
 
         val payload = buildJsonObject {
-            put("items", itemsArray)
             put(
-                "cartMetaData",
+                "data",
                 buildJsonObject {
-                    put("contactlessDelivery", false)
-                    put("deliveryType", "INSTANT")
-                    put("owner", "APP")
-                    put("preferredAddressId", JsonNull)
-                    put("ageConsentProvided", false)
-                    put("useGiftBagPackaging", false)
-                    put("useReusablePackaging", false)
-                    put("incognitoCart", false)
-                    put("includeConsents", buildJsonArray { add(JsonPrimitive("PHARMA")) })
+                    put("items", itemsArray)
+                    put(
+                        "cartMetaData",
+                        buildJsonObject {
+                            put("contactlessDelivery", false)
+                            put("deliveryType", "INSTANT")
+                            put("owner", "APP")
+                            put("preferredAddressId", JsonNull)
+                            put("ageConsentProvided", false)
+                            put("useGiftBagPackaging", false)
+                            put("useReusablePackaging", false)
+                            put("incognitoCart", false)
+                            put("includeConsents", buildJsonArray { add(JsonPrimitive("PHARMA")) })
+                            put("primaryStoreId", primaryStoreId)
+                            put("storeIds", buildJsonArray { storeIds.forEach { add(JsonPrimitive(it)) } })
+                        },
+                    )
+                    put("cartType", "INSTAMART")
                 },
             )
-            put("primaryStoreId", primaryStoreId)
-            put("storeIds", buildJsonArray { storeIds.forEach { add(JsonPrimitive(it)) } })
+            put("source", "userInitiated")
+            put(
+                "cartAnalyticsMetaInfo",
+                buildJsonObject {
+                    put("actionType", "SYNC_CART")
+                },
+            )
         }.toString()
 
-        val response = httpClient.post(CART_SYNC_URL, body = payload, headers = headers)
-        val quote = parseCartQuote(response.body, items, context)
+        val (statusCode, responseBody) = postInstamartJson(
+            url = CART_SYNC_URL,
+            body = payload,
+            headers = buildInstamartHeaders(),
+        )
+        val quote = parseCartQuote(responseBody, items, effectiveContext)
+        val synced = quote != null || isSuccessfulCartSyncResponse(statusCode, responseBody)
+        val errorMessage = if (synced) {
+            null
+        } else {
+            extractErrorMessage(responseBody) ?: "Failed to sync Instamart cart (HTTP $statusCode)"
+        }
 
         return CheckoutSyncResult(
-            synced = quote != null,
+            synced = synced,
             quote = quote,
             appliedPolicy = policy,
             requiresIndexedDbClear = true,
             updatedLedger = ledger,
-            errorMessage = if (quote == null) "Failed to parse Instamart cart bill" else null,
+            errorMessage = errorMessage,
         )
     }
 
@@ -304,10 +316,85 @@ class InstamartConnector(
             "aws-waf-token=; Max-Age=0; Path=/; Secure",
             "_sid=; Max-Age=0; Path=/; Secure",
             "_cid=; Max-Age=0; Path=/; Secure",
+            "tid=; Max-Age=0; Path=/; Secure",
         )
         cookieBridge.persistSetCookies(ORIGIN, expiredCookies)
         httpClient.incrementSessionGeneration()
         sessionGate.markEvicted(platformId)
+    }
+
+    private suspend fun buildInstamartHeaders(): Map<String, String> {
+        val cookies = parseCookies(cookieBridge.getCookieHeader(ORIGIN))
+        val rawDeviceId = cookies["deviceId"] ?: cookies["_device_id"] ?: cookies["sw_device_id"]
+        val deviceId = rawDeviceId
+            ?.removePrefix("s%3A")
+            ?.removePrefix("s:")
+            ?.substringBefore('.')
+            ?.takeIf { it.isNotBlank() }
+        return buildMap {
+            putAll(defaultHeaders())
+            put("priority", "u=4")
+            if (!deviceId.isNullOrBlank()) {
+                put("x-device-id", deviceId)
+            }
+        }
+    }
+
+    private fun buildSelectLocationBody(pin: DeliveryPin): String = buildJsonObject {
+        put(
+            "data",
+            buildJsonObject {
+                put("lat", round7(pin.lat))
+                put("lng", round7(pin.lng))
+                put("address", pin.formattedAddress)
+                put("addressId", pin.addressId)
+                put("annotation", pin.label)
+                put("name", pin.label)
+                put("clientId", "INSTAMART-APP")
+            },
+        )
+    }.toString()
+
+    private suspend fun postInstamartJson(
+        url: String,
+        body: String,
+        headers: Map<String, String>,
+    ): Pair<Int, String> {
+        val webResp = sessionGate.fetchInPage(
+            platformId = platformId,
+            origin = ORIGIN,
+            url = url,
+            method = "POST",
+            headers = headers,
+            body = body,
+        )
+        if (webResp != null && webResp.statusCode in 200..299) {
+            return webResp.statusCode to webResp.body
+        }
+        val response = httpClient.post(url, body = body, headers = headers)
+        return response.statusCode to response.body
+    }
+
+    private suspend fun selectLocationViaBestTransport(pin: DeliveryPin): StoreContext {
+        val body = buildSelectLocationBody(pin)
+        val headers = buildInstamartHeaders()
+        val (_, responseBody) = postInstamartJson(SELECT_LOCATION_URL, body, headers)
+        return parseServiceability(responseBody, pin)
+    }
+
+    private fun isSuccessfulCartSyncResponse(statusCode: Int, rawBody: String): Boolean {
+        if (statusCode !in 200..299) return false
+        val root = runCatching { json.parseToJsonElement(rawBody).jsonObject }.getOrNull() ?: return false
+        val bodyStatus = root["statusCode"]?.asIntOrNull()
+        if (bodyStatus != null && bodyStatus != 0) return false
+        val data = root["data"]?.asObjectOrNull() ?: return false
+        return data.isNotEmpty()
+    }
+
+    private fun extractErrorMessage(rawBody: String): String? {
+        val root = runCatching { json.parseToJsonElement(rawBody).jsonObject }.getOrNull() ?: return null
+        return root["statusMessage"]?.asStringOrNull()?.takeIf { it.isNotBlank() }
+            ?: root["message"]?.asStringOrNull()?.takeIf { it.isNotBlank() }
     }
 
     private suspend fun injectLocationCookies(pin: DeliveryPin, expireWaf: Boolean) {
@@ -338,29 +425,8 @@ class InstamartConnector(
     }
 
     private suspend fun selectLocation(pin: DeliveryPin): StoreContext {
-        val cookies = parseCookies(cookieBridge.getCookieHeader(ORIGIN))
-        val deviceId = cookies["deviceId"] ?: cookies["_device_id"] ?: cookies["sw_device_id"]
-        val headers = buildMap {
-            putAll(defaultHeaders())
-            if (!deviceId.isNullOrBlank()) {
-                put("x-device-id", deviceId)
-            }
-        }
-        val body = buildJsonObject {
-            put(
-                "data",
-                buildJsonObject {
-                    put("lat", round7(pin.lat))
-                    put("lng", round7(pin.lng))
-                    put("address", pin.formattedAddress)
-                    put("addressId", pin.addressId)
-                    put("annotation", pin.label)
-                    put("name", pin.label)
-                    put("clientId", "INSTAMART-APP")
-                },
-            )
-        }.toString()
-
+        val headers = buildInstamartHeaders()
+        val body = buildSelectLocationBody(pin)
         val response = httpClient.post(SELECT_LOCATION_URL, body = body, headers = headers)
         return parseServiceability(response.body, pin)
     }
@@ -390,6 +456,7 @@ class InstamartConnector(
         val status = serviceabilityDetails?.get("serviceabilityStatus")?.asStringOrNull()
         val isServiceable = status == null ||
             status.equals("SERVICEABLE", ignoreCase = true) ||
+            status.equals("SERVICEABILITY_STATUS_SERVICEABLE", ignoreCase = true) ||
             status.equals("OPEN", ignoreCase = true)
         val slaMinutes = serviceabilityDetails?.get("sla")?.asIntOrNull()
             ?: serviceabilityDetails?.get("sla")?.asStringOrNull()?.let(::extractFirstInt)
@@ -446,7 +513,9 @@ class InstamartConnector(
                         ?: v["spinId"]?.asStringOrNull()
                         ?: ""
                     val storeId = v["store_id"]?.asStringOrNull()
+                        ?: v["storeId"]?.asStringOrNull()
                         ?: v["podId"]?.asStringOrNull()
+                        ?: itemObj["storeId"]?.asStringOrNull()
                         ?: fallbackStoreId.orEmpty()
 
                     val priceObj = v["price"]?.asObjectOrNull()
@@ -512,7 +581,17 @@ class InstamartConnector(
     ): CartQuote? {
         val root = runCatching { json.parseToJsonElement(rawBody).jsonObject }.getOrNull() ?: return null
         val data = root["data"]?.asObjectOrNull() ?: return null
-        val bill = data["bill"]?.asObjectOrNull()?.get("billBreakupDetails")?.asObjectOrNull() ?: return null
+        val billRoot = data["bill"]?.asObjectOrNull() ?: return null
+        val bill = billRoot["billBreakupDetails"]?.asObjectOrNull() ?: billRoot
+
+        fun feeToPaise(element: JsonElement?): Long? {
+            if (element is JsonObject) {
+                return rupeesElementToPaise(element["price"])
+                    ?: rupeesElementToPaise(element["value"])
+                    ?: moneyElementToPaise(element)
+            }
+            return rupeesElementToPaise(element)
+        }
 
         val responseItems = data["items"]?.asArrayOrNull().orEmpty().mapNotNull { it.asObjectOrNull() }
         val oosItemIds = responseItems
@@ -535,17 +614,19 @@ class InstamartConnector(
 
         val itemTotalPaise = bill["itemTotal_paise"]?.asLongOrNull()
             ?: rupeesElementToPaise(bill["itemTotal"])
+            ?: rupeesElementToPaise(billRoot["itemTotal"])
             ?: requestedItems.sumOf { it.unitPricePaise * it.quantity }
         val deliveryPaise = bill["deliveryFeeAfterDiscount_paise"]?.asLongOrNull()
-            ?: rupeesElementToPaise(bill["deliveryFeeAfterDiscount"])
-            ?: rupeesElementToPaise(bill["deliveryFee"])
+            ?: feeToPaise(bill["deliveryFeeAfterDiscount"])
+            ?: feeToPaise(bill["deliveryFee"])
             ?: 0L
-        val handlingPaise = rupeesElementToPaise(bill["packagingFee"]) ?: 0L
-        val smallCartPaise = rupeesElementToPaise(bill["smallCartCharge"]) ?: 0L
-        val surgePaise = rupeesElementToPaise(bill["surgeFee"]) ?: 0L
-        val gstPaise = rupeesElementToPaise(bill["gst"]) ?: 0L
+        val handlingPaise = feeToPaise(bill["packagingFee"]) ?: 0L
+        val smallCartPaise = feeToPaise(bill["smallCartCharge"]) ?: 0L
+        val surgePaise = feeToPaise(bill["surgeFee"]) ?: 0L
+        val gstPaise = feeToPaise(bill["gst"]) ?: feeToPaise(billRoot["gst"]) ?: 0L
         val toPayPaise = bill["toPay_paise"]?.asLongOrNull()
             ?: rupeesElementToPaise(bill["toPay"])
+            ?: rupeesElementToPaise(billRoot["toPay"])
             ?: (itemTotalPaise + deliveryPaise + handlingPaise + smallCartPaise + surgePaise + gstPaise)
 
         val feeSlabs = httpClient.currentConfig.feeSlabs

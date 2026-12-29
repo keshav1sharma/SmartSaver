@@ -150,6 +150,18 @@ class SecurePreferences(
         putEncryptedString(SAVED_DELIVERY_PIN_KEY, pinJson.encodeToString(pin))
     }
 
+    suspend fun getSavedLoginPhoneNumber(): String? =
+        getEncryptedString(SAVED_LOGIN_PHONE_KEY)?.let(::normalizeIndianMobile)?.takeIf { it.isNotEmpty() }
+
+    suspend fun setSavedLoginPhoneNumber(phone: String?) {
+        val normalized = phone?.let(::normalizeIndianMobile).orEmpty()
+        if (normalized.isEmpty()) {
+            remove(SAVED_LOGIN_PHONE_KEY)
+        } else {
+            putEncryptedString(SAVED_LOGIN_PHONE_KEY, normalized)
+        }
+    }
+
     suspend fun getThemeMode(): AppThemeMode =
         AppThemeMode.fromWireName(dataStore.data.first()[THEME_MODE_KEY])
 
@@ -167,6 +179,18 @@ class SecurePreferences(
         private val BACKEND_BASE_URL_KEY = stringPreferencesKey("backend_base_url")
         private val THEME_MODE_KEY = stringPreferencesKey("app_theme_mode")
         private const val SAVED_DELIVERY_PIN_KEY = "saved_delivery_pin"
+        private const val SAVED_LOGIN_PHONE_KEY = "saved_login_phone_number"
         private val pinJson = Json { ignoreUnknownKeys = true }
+
+        internal fun normalizeIndianMobile(raw: String): String {
+            val digits = raw.filter(Char::isDigit)
+            return when {
+                digits.length == 10 -> digits
+                digits.length == 12 && digits.startsWith("91") -> digits.substring(2)
+                digits.length == 11 && digits.startsWith("0") -> digits.substring(1)
+                digits.length > 10 -> digits.takeLast(10)
+                else -> digits
+            }
+        }
     }
 }

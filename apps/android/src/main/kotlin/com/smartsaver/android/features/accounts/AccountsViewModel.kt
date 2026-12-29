@@ -31,6 +31,8 @@ data class AccountsUiState(
     },
     val coachingStore: PlatformId? = null,
     val signInStore: PlatformId? = null,
+    val quickOtpSignInStore: PlatformId? = null,
+    val savedPhoneNumber: String = "",
 ) {
     fun sessionGenerations(): Map<PlatformId, Long> =
         accounts.mapValues { (_, state) -> state.sessionGeneration }
@@ -43,6 +45,9 @@ interface AccountSessionStore {
     suspend fun getSessionGeneration(platformId: PlatformId): Long = 0L
     suspend fun incrementSessionGeneration(platformId: PlatformId): Long
     suspend fun clearCookies(platformId: PlatformId)
+    suspend fun isSignedIn(platformId: PlatformId): Boolean = false
+    suspend fun getSavedPhoneNumber(): String? = null
+    suspend fun savePhoneNumber(phone: String) = Unit
 }
 
 object NoOpAccountSessionStore : AccountSessionStore {
@@ -66,16 +71,51 @@ class AccountsViewModel(
 
     init {
         scope.launch {
+            val savedPhone = runCatching { sessionStore.getSavedPhoneNumber() }.getOrNull().orEmpty()
             val hydrated = StoreCatalog.activeM1Platforms.associateWith { platformId ->
                 val gen = runCatching { sessionStore.getSessionGeneration(platformId) }.getOrDefault(0L)
-                StoreAccountState(platformId = platformId, sessionGeneration = gen)
+                val signedIn = runCatching { sessionStore.isSignedIn(platformId) }.getOrDefault(false)
+                StoreAccountState(
+                    platformId = platformId,
+                    isConnected = signedIn,
+                    sessionGeneration = gen,
+                    lastSyncedLabel = if (signedIn) "Connected on device" else "Guest mode",
+                )
             }
             _uiState.update { state ->
                 val merged = hydrated.mapValues { (platformId, base) ->
                     val existing = state.accounts[platformId] ?: base
-                    existing.copy(sessionGeneration = maxOf(existing.sessionGeneration, base.sessionGeneration))
+                    val connected = existing.isConnected || base.isConnected
+                    existing.copy(
+                        isConnected = connected,
+                        sessionGeneration = maxOf(existing.sessionGeneration, base.sessionGeneration),
+                        lastSyncedLabel = if (connected) "Connected on device" else "Guest mode",
+                    )
                 }
-                state.copy(accounts = merged)
+                state.copy(
+                    accounts = merged,
+                    savedPhoneNumber = state.savedPhoneNumber.ifBlank { savedPhone },
+                )
+            }
+        }
+    }
+
+    fun refreshSessionStatus(platformId: PlatformId? = null) {
+        scope.launch {
+            val targets = platformId?.let(::listOf) ?: StoreCatalog.activeM1Platforms
+            val updates = targets.associateWith { target ->
+                runCatching { sessionStore.isSignedIn(target) }.getOrDefault(false)
+            }
+            _uiState.update { state ->
+                val updatedAccounts = state.accounts.toMutableMap()
+                updates.forEach { (target, signedIn) ->
+                    val existing = updatedAccounts[target] ?: StoreAccountState(target)
+                    updatedAccounts[target] = existing.copy(
+                        isConnected = signedIn,
+                        lastSyncedLabel = if (signedIn) "Connected on device" else "Guest mode",
+                    )
+                }
+                state.copy(accounts = updatedAccounts)
             }
         }
     }
@@ -88,12 +128,41 @@ class AccountsViewModel(
         _uiState.update { it.copy(coachingStore = null) }
     }
 
+    fun proceedToQuickOtpSignIn() {
+        _uiState.update { it.copy(quickOtpSignInStore = it.coachingStore, coachingStore = null) }
+    }
+
+    fun dismissQuickOtpSignIn() {
+        _uiState.update { it.copy(quickOtpSignInStore = null) }
+    }
+
+    fun switchQuickOtpToWebViewSignIn() {
+        _uiState.update { state ->
+            val target = state.quickOtpSignInStore ?: state.coachingStore
+            state.copy(
+                signInStore = target,
+                quickOtpSignInStore = null,
+                coachingStore = null,
+            )
+        }
+    }
+
     fun proceedToWebViewSignIn() {
         _uiState.update { it.copy(signInStore = it.coachingStore, coachingStore = null) }
     }
 
     fun dismissSignInSheet() {
         _uiState.update { it.copy(signInStore = null) }
+    }
+
+    fun savePhoneNumber(phone: String) {
+        val normalized = phone.filter(Char::isDigit).takeLast(10)
+        if (normalized.length == 10) {
+            _uiState.update { it.copy(savedPhoneNumber = normalized) }
+            scope.launch {
+                runCatching { sessionStore.savePhoneNumber(normalized) }
+            }
+        }
     }
 
     fun confirmSignedIn(platformId: PlatformId) {
@@ -106,6 +175,7 @@ class AccountsViewModel(
             state.copy(
                 accounts = state.accounts + (platformId to updated),
                 signInStore = null,
+                quickOtpSignInStore = null,
             )
         }
     }

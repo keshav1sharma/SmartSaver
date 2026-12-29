@@ -42,9 +42,11 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.BrightnessAuto
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.Button
@@ -280,54 +282,174 @@ fun AccountsScreen(
             }
         }
     }
+}
 
-    state.coachingStore?.let { platformId ->
-        val meta = StoreCatalog.metadata(platformId)
-        ModalBottomSheet(
-            onDismissRequest = viewModel::dismissCoachingSheet,
-            containerColor = colors.cardSurface,
-            contentColor = scheme.onSurface,
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun StoreSignInChooserSheet(
+    platformId: PlatformId,
+    onDismiss: () -> Unit,
+    onSelectQuickOtp: () -> Unit,
+    onSelectWebView: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val colors = SmartSaverTheme.colors
+    val meta = StoreCatalog.metadata(platformId)
+    val supportsQuickOtp = StoreLoginScripts.specFor(platformId) != null
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = colors.cardSurface,
+        contentColor = scheme.onSurface,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.VerifiedUser,
-                        contentDescription = null,
-                        tint = scheme.primary,
-                    )
+                StoreLogo(platformId = platformId, size = 34.dp)
+                Column {
                     Text(
                         text = "Sign in to ${meta.displayName}",
                         style = MaterialTheme.typography.titleLarge,
                         color = scheme.onSurface,
                     )
+                    Text(
+                        text = "Choose how you want to connect on this device",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant,
+                    )
                 }
+            }
+
+            if (supportsQuickOtp) {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .bouncyClickable(onClick = onSelectQuickOtp),
+                    color = colors.savingsBg,
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.2.dp, scheme.primary),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Surface(
+                            color = scheme.primary,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.size(40.dp),
+                        ) {
+                            androidx.compose.foundation.layout.Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PhoneAndroid,
+                                    contentDescription = null,
+                                    tint = scheme.onPrimary,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = "Quick Sign-In with Phone & OTP",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = scheme.onSurface,
+                            )
+                            Text(
+                                text = "Enter your registered mobile number & OTP right here — fastest for one-tap cart sync.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.savingsText,
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                            contentDescription = null,
+                            tint = scheme.primary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            }
+
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .bouncyClickable(onClick = onSelectWebView),
+                color = colors.nestedSurface,
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, scheme.outlineVariant),
+            ) {
+                Row(
+                    modifier = Modifier.padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Surface(
+                        color = colors.chipSurface,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, scheme.outlineVariant),
+                        modifier = Modifier.size(40.dp),
+                    ) {
+                        androidx.compose.foundation.layout.Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Language,
+                                contentDescription = null,
+                                tint = scheme.onSurface,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = "Sign in on ${meta.displayName}'s website",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = scheme.onSurface,
+                        )
+                        Text(
+                            text = "Opens ${meta.displayName} directly in an embedded browser. Tap \"Continue on web\" if prompted.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = scheme.onSurfaceVariant,
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                        contentDescription = null,
+                        tint = scheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(top = 2.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.VerifiedUser,
+                    contentDescription = null,
+                    tint = scheme.primary,
+                    modifier = Modifier.size(16.dp),
+                )
                 Text(
-                    text = "Your login stays on your phone. SmartSaver opens ${meta.displayName} directly in a local WebView so cookies stay isolated on-device and are never uploaded. If the site asks you to install its app, tap \"Continue on web\" instead.",
-                    style = MaterialTheme.typography.bodyMedium,
+                    text = "Your login stays on your phone — cookies and tokens are never uploaded.",
+                    style = MaterialTheme.typography.bodySmall,
                     color = scheme.onSurfaceVariant,
                 )
-                Spacer(modifier = Modifier.height(4.dp))
-                Button(
-                    onClick = viewModel::proceedToWebViewSignIn,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = scheme.primary,
-                        contentColor = scheme.onPrimary,
-                    ),
-                ) {
-                    Text("Continue to ${meta.displayName} sign-in", style = MaterialTheme.typography.labelLarge)
-                }
-                Spacer(modifier = Modifier.height(12.dp))
             }
+            Spacer(modifier = Modifier.height(12.dp))
         }
     }
 }
