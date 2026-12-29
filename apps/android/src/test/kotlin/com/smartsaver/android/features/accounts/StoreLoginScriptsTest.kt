@@ -75,5 +75,12 @@ class StoreLoginScriptsTest {
         assertTrue(bbSubmitPhone.contains("#input_mobile_num"))
         assertTrue(bbSubmitPhone.contains("#input_mob_no"))
         assertTrue(bbSubmitPhone.contains("ACTIVATING_INPUT"))
+
+        val blinkitSubmitOtp = StoreLoginScripts.submitOtpJs(PlatformId.BLINKIT, "5954")
+        assertTrue(blinkitSubmitOtp.contains("ALREADY_SIGNED_IN"))
+        assertFalse(blinkitSubmitOtp.contains("KeyboardEvent('keyup'"))
+
+        val blinkitVerify = StoreLoginScripts.probeVerifyOtpJs(PlatformId.BLINKIT)
+        assertTrue(blinkitVerify.indexOf("accessToken.length > 0") < blinkitVerify.indexOf("return 'INVALID_OTP';"))
     }
 }

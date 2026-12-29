@@ -467,10 +467,28 @@ object StoreLoginScripts {
             $SHARED_HELPERS
             var otpBoxes = allVisible('input[data-test-id="otp-text-box"]');
             var digits = String($otpLiteral);
-            if (otpBoxes.length < digits.length) return 'NO_INPUT';
+            if (otpBoxes.length < digits.length) {
+              try {
+                var rawUser = window.localStorage.getItem('user');
+                var rawAuth = window.localStorage.getItem('auth');
+                var authKey = window.localStorage.getItem('authKey') || '';
+                var accessToken = '';
+                if (rawAuth) {
+                  var authObj = JSON.parse(rawAuth);
+                  accessToken = (authObj && authObj.accessToken) ? String(authObj.accessToken).trim() : '';
+                }
+                if (rawUser && authKey.length > 0 && accessToken.length > 0) {
+                  var parsed = JSON.parse(rawUser);
+                  if (parsed && Number(parsed.id) > 0) {
+                    emitBridge('already_signed_in', 'blinkit');
+                    return 'ALREADY_SIGNED_IN';
+                  }
+                }
+              } catch (e) {}
+              return 'NO_INPUT';
+            }
             for (var i = 0; i < digits.length; i++) {
               setNativeValue(otpBoxes[i], digits.charAt(i));
-              otpBoxes[i].dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: digits.charAt(i) }));
             }
             var verifyBtn = findVisibleButtonByText('VERIFY');
             if (verifyBtn && !verifyBtn.disabled) {
@@ -488,6 +506,25 @@ object StoreLoginScripts {
         (function() {
           try {
             $SHARED_HELPERS
+            // Check real session state before modal-error so a stale/duplicate verify response
+            // never overrides a successful sign-in with INVALID_OTP.
+            try {
+              var rawUser = window.localStorage.getItem('user');
+              var rawAuth = window.localStorage.getItem('auth');
+              var authKey = window.localStorage.getItem('authKey') || '';
+              var accessToken = '';
+              if (rawAuth) {
+                var authObj = JSON.parse(rawAuth);
+                accessToken = (authObj && authObj.accessToken) ? String(authObj.accessToken).trim() : '';
+              }
+              if (rawUser && authKey.length > 0 && accessToken.length > 0) {
+                var parsed = JSON.parse(rawUser);
+                if (parsed && Number(parsed.id) > 0) {
+                  emitBridge('verified', 'blinkit');
+                  return 'VERIFIED';
+                }
+              }
+            } catch (e) {}
             var err = firstVisible('[data-test-id="modal-error"]');
             if (err) {
               var errText = (err.innerText || err.textContent || '').toLowerCase();

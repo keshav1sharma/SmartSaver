@@ -74,6 +74,7 @@ import com.smartsaver.android.ui.components.StoreLogo
 import com.smartsaver.android.ui.theme.BotanicalMonoStyle
 import com.smartsaver.android.ui.theme.SmartSaverTheme
 import com.smartsaver.core.config.CompiledAllowlists
+import com.smartsaver.core.connectors.BlinkitConnector
 import com.smartsaver.core.connectors.DeliveryPin
 import com.smartsaver.core.connectors.InstamartConnector
 import com.smartsaver.core.model.PlatformId
@@ -152,6 +153,10 @@ fun QuickOtpLoginOverlay(
         PlatformId.ZEPTO -> {
             val raw = CookieManager.getInstance().getCookie("https://www.zepto.com")
             StoreSessionParsers.parseZeptoSignedInFromCookieHeader(raw) == true
+        }
+        PlatformId.BLINKIT -> {
+            val raw = CookieManager.getInstance().getCookie(BlinkitConnector.BASE_URL)
+            StoreSessionParsers.hasBlinkitSignedInCookieHint(raw)
         }
         else -> false
     }
@@ -271,8 +276,17 @@ fun QuickOtpLoginOverlay(
             var submitted = false
             val submitDeadline = System.currentTimeMillis() + 5_000L
             while (System.currentTimeMillis() < submitDeadline && !submitted && !completed) {
+                CookieManager.getInstance().flush()
+                if (hasFastCookieSession()) {
+                    finishSignedIn(phoneInput)
+                    return@launch
+                }
                 val res = evalJsString(wv, StoreLoginScripts.submitOtpJs(platformId, cleanOtp))
                 when {
+                    res == "ALREADY_SIGNED_IN" -> {
+                        finishSignedIn(phoneInput)
+                        return@launch
+                    }
                     res == "SUBMITTED" -> submitted = true
                     res.startsWith("ERROR:") -> {
                         inlineError = res.removePrefix("ERROR:").ifBlank { "Could not submit OTP." }
@@ -309,6 +323,11 @@ fun QuickOtpLoginOverlay(
                         return@launch
                     }
                     "INVALID_OTP" -> {
+                        CookieManager.getInstance().flush()
+                        if (hasFastCookieSession()) {
+                            finishSignedIn(phoneInput)
+                            return@launch
+                        }
                         otpInput = ""
                         inlineError = "Incorrect OTP. Please double-check the SMS and try again."
                         step = QuickOtpStep.ENTER_OTP
