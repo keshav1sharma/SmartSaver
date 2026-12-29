@@ -106,6 +106,23 @@ class ProviderSessionGate(
         timeoutMs = timeoutMs,
     )
 
+    suspend fun evaluateInPage(
+        platformId: PlatformId,
+        origin: String,
+        script: String,
+        timeoutMs: Long = timeouts.warmTimeoutMs,
+    ): String? = warmer.evaluateInPage(
+        platformId = platformId,
+        origin = origin,
+        script = script,
+        timeoutMs = timeoutMs,
+    )
+
+    suspend fun dispose(platformId: PlatformId) {
+        markEvicted(platformId)
+        warmer.dispose(platformId)
+    }
+
     private suspend fun runCoalescedWarm(
         platformId: PlatformId,
         warmMode: WarmMode,

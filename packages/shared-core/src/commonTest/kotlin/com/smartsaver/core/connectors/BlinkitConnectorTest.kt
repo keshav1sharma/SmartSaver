@@ -322,6 +322,7 @@ class BlinkitConnectorTest {
             unitPricePaise = 2750L,
             mrpPaise = 2800L,
             cartHandle = ProviderCartHandle.Simple("400101"),
+            packText = "500 ml",
         )
 
         val emptyResult = connector.syncCheckoutCart(emptyList(), PreExistingCartPolicy.UNTOUCHED, null, ctx, pin)
@@ -337,9 +338,17 @@ class BlinkitConnectorTest {
         assertNotNull(preloadJson)
         val preloadObj = Json.parseToJsonElement(preloadJson).jsonObject
         val preloadItems = preloadObj["items"]!!.jsonObject
-        assertEquals(400101, preloadItems["400101"]!!.jsonObject["product"]!!.jsonObject["product_id"]!!.jsonPrimitive.content.toInt())
+        val preloadProduct = preloadItems["400101"]!!.jsonObject["product"]!!.jsonObject
+        assertEquals(400101, preloadProduct["product_id"]!!.jsonPrimitive.content.toInt())
+        assertEquals("500 ml", preloadProduct["unit"]!!.jsonPrimitive.content)
         assertEquals(2, preloadItems["400101"]!!.jsonObject["quantity"]!!.jsonPrimitive.content.toInt())
         assertTrue(preloadObj.containsKey("cartItems"))
+
+        val locationJson = syncResult.localStoragePayload[BlinkitConnector.LOCAL_STORAGE_LOCATION_KEY]
+        assertNotNull(locationJson)
+        val coords = Json.parseToJsonElement(locationJson).jsonObject["coords"]!!.jsonObject
+        assertEquals(pin.lat, coords["lat"]!!.jsonPrimitive.content.toDouble(), 0.0001)
+        assertEquals(pin.lng, coords["lon"]!!.jsonPrimitive.content.toDouble(), 0.0001)
 
         val handoff = connector.buildCheckoutHandoff(syncResult, ctx)
         assertEquals(PlatformId.BLINKIT, handoff.platformId)
@@ -481,6 +490,126 @@ class BlinkitConnectorTest {
         assertEquals("19512", line["product_id"]!!.jsonPrimitive.content)
         assertEquals(3, line["quantity"]!!.jsonPrimitive.content.toInt())
         assertEquals("https://cdn.grofers.com/amul.png", line["image_url"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun searchForwardsSignedInAuthHeadersAndDeviceId() = runTest {
+        var sentAccessToken: String? = null
+        var sentAuthKey: String? = null
+        var sentDeviceId: String? = null
+        val engine = MockEngine { request ->
+            sentAccessToken = request.headers["access_token"]
+            sentAuthKey = request.headers["auth_key"]
+            sentDeviceId = request.headers["device_id"]
+            respond(content = SEARCH_FIXTURE, status = HttpStatusCode.OK, headers = jsonHeaders())
+        }
+
+        val bridge = FakeCookieBridge()
+        val client = ProviderHttpClient(blinkitConfig(), HttpClient(engine), bridge)
+        val connector = BlinkitConnector(
+            httpClient = client,
+            cookieBridge = bridge,
+            tokenProvider = {
+                BlinkitSessionTokens(
+                    accessToken = "signed-in-token",
+                    authKey = "signed-in-key",
+                    deviceId = "dev-local-1",
+                )
+            },
+        )
+
+        val offers = connector.search("milk", StoreContext(PlatformId.BLINKIT, pin.addressId), pin)
+        assertEquals(2, offers.size)
+        assertEquals("signed-in-token", sentAccessToken)
+        assertEquals("signed-in-key", sentAuthKey)
+        assertEquals("dev-local-1", sentDeviceId)
+    }
+
+    @Test
+    fun fetchLiveBillParsesTotalCostSurgeObjectAndRepricedItems() = runTest {
+        var sentDeviceId: String? = null
+        val liveFixture = """
+            {
+              "cart_data": {
+                "bill_details": {
+                  "total_cost": 31,
+                  "total_mrp": 39,
+                  "delivery_charge": 35,
+                  "additional_charge": 35,
+                  "surge_charge_v2": {
+                    "surge_amount": 5,
+                    "small_cart_fee": 15
+                  },
+                  "slot_charge": 0,
+                  "total_tax_on_charges": 0,
+                  "round_off_amount": 0,
+                  "payable_amount": 106,
+                  "bill_total": 106,
+                  "free_delivery_mov": 99,
+                  "flat_delivery_charge_attributes": {
+                    "graded_delivery_charge_constructs": [
+                      { "min_amount": 0, "delivery_charge": 35 },
+                      { "min_amount": 199, "delivery_charge": 0 }
+                    ]
+                  }
+                }
+              },
+              "shipments": [
+                {
+                  "items": [
+                    { "product_id": "23343", "price": 31, "mrp": 39, "quantity": 1, "unavailable_quantity": 0 }
+                  ]
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val engine = MockEngine { request ->
+            sentDeviceId = request.headers["device_id"]
+            respond(content = liveFixture, status = HttpStatusCode.OK, headers = jsonHeaders())
+        }
+
+        val bridge = FakeCookieBridge()
+        val client = ProviderHttpClient(blinkitConfig(), HttpClient(engine), bridge)
+        val connector = BlinkitConnector(
+            httpClient = client,
+            cookieBridge = bridge,
+            tokenProvider = {
+                BlinkitSessionTokens(
+                    accessToken = "tok-live",
+                    authKey = "key-live",
+                    deviceId = "dev-storage-99",
+                )
+            },
+        )
+
+        val quote = connector.fetchLiveBill(
+            items = listOf(
+                DesiredCartItem(
+                    catalogId = "23343",
+                    title = "English Cucumber",
+                    quantity = 1,
+                    unitPricePaise = 2900L,
+                    mrpPaise = 3600L,
+                    cartHandle = ProviderCartHandle.Simple("23343"),
+                ),
+            ),
+            account = AccountPreferences(isSignedIn = false),
+            context = StoreContext(PlatformId.BLINKIT, pin.addressId, etaMinutes = 11),
+            pin = pin,
+        )
+
+        assertNotNull(quote)
+        assertEquals("dev-storage-99", sentDeviceId)
+        assertEquals(3100L, quote.itemSubtotalPaise)
+        assertEquals(3100L, quote.lineItems.single().unitPricePaise)
+        assertEquals(3900L, quote.mrpTotalPaise)
+        assertEquals(3500L, quote.fees.deliveryPaise)
+        assertEquals(3500L, quote.fees.handlingPaise)
+        assertEquals(500L, quote.fees.surgePaise)
+        assertEquals(19900L, quote.freeDeliveryThresholdPaise)
+        assertEquals(16800L, quote.amountToFreeDeliveryPaise)
+        assertEquals(10600L, quote.netPayablePaise)
     }
 
     companion object {

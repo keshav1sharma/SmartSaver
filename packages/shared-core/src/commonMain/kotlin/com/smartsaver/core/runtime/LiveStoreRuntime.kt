@@ -6,6 +6,7 @@ import com.smartsaver.core.config.VerificationResult
 import com.smartsaver.core.connectors.AmazonNowConnector
 import com.smartsaver.core.connectors.BigBasketConnector
 import com.smartsaver.core.connectors.BlinkitConnector
+import com.smartsaver.core.connectors.BlinkitSessionTokens
 import com.smartsaver.core.connectors.DeliveryPin
 import com.smartsaver.core.connectors.FlipkartMinutesConnector
 import com.smartsaver.core.connectors.InstamartConnector
@@ -42,11 +43,15 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
 @Serializable
 data class RemoteConfigSyncResult(
@@ -89,6 +94,10 @@ class LiveStoreRuntime(
     private var _backendBaseUrl: String = normalizeBaseUrl(initialBackendBaseUrl)
     val backendBaseUrl: String
         get() = _backendBaseUrl
+
+    private val blinkitTokenMutex = Mutex()
+    private var cachedBlinkitTokens: BlinkitSessionTokens? = null
+    private var blinkitTokenAttempted: Boolean = false
 
     private val challengeRecoveries: Map<PlatformId, ChallengeRecovery>
     private val providerClients: Map<PlatformId, ProviderHttpClient>
@@ -138,6 +147,9 @@ class LiveStoreRuntime(
             PlatformId.BLINKIT to BlinkitConnector(
                 httpClient = providerClients.getValue(PlatformId.BLINKIT),
                 cookieBridge = cookieBridge,
+                tokenProvider = { readBlinkitTokens(forceRefresh = false) },
+                tokenRefresher = { readBlinkitTokens(forceRefresh = true) },
+                onSignOutCallback = { clearBlinkitTokens() },
                 sessionGate = sessionGate,
             ),
             PlatformId.ZEPTO to ZeptoConnector(
@@ -258,19 +270,83 @@ class LiveStoreRuntime(
     }
 
     suspend fun signOut(platformId: PlatformId) {
+        if (platformId == PlatformId.BLINKIT) {
+            clearBlinkitTokens()
+        }
         sessionGate.markEvicted(platformId)
         connectors[platformId]?.signOut()
     }
 
+    suspend fun refreshBlinkitTokens(): BlinkitSessionTokens? = readBlinkitTokens(forceRefresh = true)
+
+    suspend fun clearBlinkitTokens() {
+        blinkitTokenMutex.withLock {
+            cachedBlinkitTokens = null
+            blinkitTokenAttempted = false
+        }
+        runCatching {
+            sessionGate.evaluateInPage(
+                platformId = PlatformId.BLINKIT,
+                origin = BlinkitConnector.BASE_URL,
+                script = CLEAR_BLINKIT_AUTH_JS,
+                timeoutMs = 3_000L,
+            )
+        }
+        runCatching { sessionGate.dispose(PlatformId.BLINKIT) }
+    }
+
+    private suspend fun readBlinkitTokens(forceRefresh: Boolean): BlinkitSessionTokens? {
+        return blinkitTokenMutex.withLock {
+            if (!forceRefresh && blinkitTokenAttempted) {
+                return@withLock cachedBlinkitTokens
+            }
+            blinkitTokenAttempted = true
+            val raw = runCatching {
+                sessionGate.evaluateInPage(
+                    platformId = PlatformId.BLINKIT,
+                    origin = BlinkitConnector.BASE_URL,
+                    script = READ_BLINKIT_TOKENS_JS,
+                    timeoutMs = BLINKIT_TOKEN_READ_TIMEOUT_MS,
+                )
+            }.getOrNull()
+            val parsed = parseBlinkitTokensJson(raw)
+            if (parsed != null || forceRefresh) {
+                cachedBlinkitTokens = parsed
+            }
+            cachedBlinkitTokens
+        }
+    }
+
+    private fun parseBlinkitTokensJson(raw: String?): BlinkitSessionTokens? {
+        if (raw.isNullOrBlank()) return null
+        val obj = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return null
+        val accessToken = obj["accessToken"]?.jsonPrimitive?.contentOrNull.orEmpty().trim()
+        val authKey = obj["authKey"]?.jsonPrimitive?.contentOrNull.orEmpty().trim()
+        val deviceId = obj["deviceId"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+        if (accessToken.isEmpty() && authKey.isEmpty() && deviceId == null) {
+            return null
+        }
+        return BlinkitSessionTokens(
+            accessToken = accessToken,
+            authKey = authKey,
+            deviceId = deviceId,
+        )
+    }
+
     suspend fun warmLiveStores(platforms: List<PlatformId>) = coroutineScope {
         platforms
-            .filter { it != PlatformId.BLINKIT }
             .mapNotNull { platformId ->
-                val cfg = currentConfigs()[platformId] ?: return@mapNotNull null
-                val origin = cfg.allowedOrigins.firstOrNull() ?: return@mapNotNull null
-                async {
-                    runCatching {
-                        sessionGate.ensureWarmed(platformId, cfg.capabilities.warmMode, origin)
+                if (platformId == PlatformId.BLINKIT) {
+                    async {
+                        runCatching { readBlinkitTokens(forceRefresh = false) }
+                    }
+                } else {
+                    val cfg = currentConfigs()[platformId] ?: return@mapNotNull null
+                    val origin = cfg.allowedOrigins.firstOrNull() ?: return@mapNotNull null
+                    async {
+                        runCatching {
+                            sessionGate.ensureWarmed(platformId, cfg.capabilities.warmMode, origin)
+                        }
                     }
                 }
             }.awaitAll()
@@ -368,6 +444,39 @@ class LiveStoreRuntime(
 
     companion object {
         const val DEFAULT_LIVE_SEARCH_TIMEOUT_MS: Long = 15_000L
+        private const val BLINKIT_TOKEN_READ_TIMEOUT_MS: Long = 8_000L
+
+        private const val READ_BLINKIT_TOKENS_JS = """
+            (function() {
+              try {
+                var authRaw = window.localStorage.getItem('auth');
+                var authKey = window.localStorage.getItem('authKey') || '';
+                var deviceId = window.localStorage.getItem('deviceId') || '';
+                var accessToken = '';
+                if (authRaw) {
+                  var authObj = JSON.parse(authRaw);
+                  accessToken = (authObj && authObj.accessToken) ? String(authObj.accessToken) : '';
+                }
+                return JSON.stringify({
+                  accessToken: accessToken,
+                  authKey: String(authKey),
+                  deviceId: String(deviceId)
+                });
+              } catch (e) {
+                return null;
+              }
+            })();
+        """
+
+        private const val CLEAR_BLINKIT_AUTH_JS = """
+            (function() {
+              try {
+                window.localStorage.removeItem('auth');
+                window.localStorage.removeItem('authKey');
+              } catch (e) {}
+              return 'OK';
+            })();
+        """
 
         val DefaultJson: Json = Json {
             ignoreUnknownKeys = true

@@ -39,7 +39,10 @@ import kotlin.math.roundToLong
 data class BlinkitSessionTokens(
     val accessToken: String,
     val authKey: String,
-)
+    val deviceId: String? = null,
+) {
+    fun hasAuthCredentials(): Boolean = accessToken.isNotBlank() || authKey.isNotBlank()
+}
 
 class BlinkitConnector(
     private val httpClient: ProviderHttpClient,
@@ -100,10 +103,22 @@ class BlinkitConnector(
         val resultLimit = readIntKnob("searchResultLimit", DEFAULT_SEARCH_RESULT_LIMIT)
         val encodedQuery = trimmedQuery.encodeURLQueryComponent()
 
-        val headers = defaultHeaders() + mapOf(
-            "lat" to pin.lat.toString(),
-            "lon" to pin.lng.toString(),
-        )
+        val tokens = runCatching { tokenProvider() }.getOrNull()
+        val deviceId = extractCookieValue(cookieBridge.getCookieHeader(BASE_URL), DEVICE_ID_COOKIE)
+            ?: tokens?.deviceId?.takeIf { it.isNotBlank() }
+
+        val headers = buildMap {
+            putAll(defaultHeaders())
+            put("lat", pin.lat.toString())
+            put("lon", pin.lng.toString())
+            if (!deviceId.isNullOrBlank()) {
+                put("device_id", deviceId)
+            }
+            if (tokens != null) {
+                if (tokens.authKey.isNotBlank()) put("auth_key", tokens.authKey)
+                if (tokens.accessToken.isNotBlank()) put("access_token", tokens.accessToken)
+            }
+        }
 
         val offers = mutableListOf<StoreOffer>()
         val seenIds = mutableSetOf<String>()
@@ -139,27 +154,40 @@ class BlinkitConnector(
     ): CartQuote? {
         if (items.isEmpty()) return null
 
-        val initialTokens = tokenProvider()
-        if (initialTokens == null && account.isSignedIn) {
+        val initialTokens = runCatching { tokenProvider() }.getOrNull()
+        val effectiveTokens = if (account.isSignedIn && (initialTokens == null || !initialTokens.hasAuthCredentials())) {
+            runCatching { tokenRefresher() }.getOrNull() ?: initialTokens
+        } else {
+            initialTokens
+        }
+        if (account.isSignedIn && (effectiveTokens == null || !effectiveTokens.hasAuthCredentials())) {
             return errorQuote(QuoteStatus.AUTH_REQUIRED, context.etaMinutes)
         }
 
         val deviceId = extractCookieValue(cookieBridge.getCookieHeader(BASE_URL), DEVICE_ID_COOKIE)
+            ?: effectiveTokens?.deviceId?.takeIf { it.isNotBlank() }
         val body = buildCartBillRequestBody(items)
 
         return try {
-            val response = executeBillRequest(body, pin, initialTokens, deviceId)
+            val response = executeBillRequest(body, pin, effectiveTokens, deviceId)
             parseLiveBill(response.body, items, context.etaMinutes)
         } catch (_: ProviderHttpException.SessionExpired) {
-            val refreshed = tokenRefresher()
-            if (refreshed == null) {
+            val refreshed = runCatching { tokenRefresher() }.getOrNull()
+            if (refreshed == null || !refreshed.hasAuthCredentials()) {
                 return errorQuote(
-                    if (initialTokens == null) QuoteStatus.AUTH_REQUIRED else QuoteStatus.EXPIRED_SESSION,
+                    if (effectiveTokens == null || !effectiveTokens.hasAuthCredentials()) {
+                        QuoteStatus.AUTH_REQUIRED
+                    } else {
+                        QuoteStatus.EXPIRED_SESSION
+                    },
                     context.etaMinutes,
                 )
             }
+            val refreshedDeviceId = extractCookieValue(cookieBridge.getCookieHeader(BASE_URL), DEVICE_ID_COOKIE)
+                ?: refreshed.deviceId?.takeIf { it.isNotBlank() }
+                ?: deviceId
             try {
-                val retryResponse = executeBillRequest(body, pin, refreshed, deviceId)
+                val retryResponse = executeBillRequest(body, pin, refreshed, refreshedDeviceId)
                 parseLiveBill(retryResponse.body, items, context.etaMinutes)
             } catch (_: ProviderHttpException.SessionExpired) {
                 errorQuote(QuoteStatus.EXPIRED_SESSION, context.etaMinutes)
@@ -183,6 +211,7 @@ class BlinkitConnector(
         }
 
         val localStoragePayload = mapOf(
+            LOCAL_STORAGE_LOCATION_KEY to buildLocalStorageLocationJson(pin),
             LOCAL_STORAGE_CART_KEY to buildLocalStorageCartJson(items),
         )
 
@@ -316,8 +345,8 @@ class BlinkitConnector(
             put("device_id", deviceId)
         }
         if (tokens != null) {
-            put("auth_key", tokens.authKey)
-            put("access_token", tokens.accessToken)
+            if (tokens.authKey.isNotBlank()) put("auth_key", tokens.authKey)
+            if (tokens.accessToken.isNotBlank()) put("access_token", tokens.accessToken)
         }
     }
 
@@ -398,7 +427,7 @@ class BlinkitConnector(
                                 put("product_id", productId.toIntOrNull() ?: 0)
                                 put("price", (item.unitPricePaise / 100L).toInt())
                                 put("image_url", item.imageUrl.orEmpty())
-                                put("unit", "")
+                                put("unit", item.packText)
                                 put("mrp", (item.mrpPaise / 100L).toInt())
                                 put("group_id", 0)
                             },
@@ -424,6 +453,27 @@ class BlinkitConnector(
             put("cart_state", "valid")
             put("id", "")
             put("cartItems", buildJsonObject {})
+        }
+        return json.encodeToString(JsonObject.serializer(), payload)
+    }
+
+    private fun buildLocalStorageLocationJson(pin: DeliveryPin): String {
+        val locality = pin.label.ifBlank { pin.formattedAddress }
+        val payload = buildJsonObject {
+            put(
+                "coords",
+                buildJsonObject {
+                    put("isDefault", false)
+                    put("lat", pin.lat)
+                    put("lon", pin.lng)
+                    put("locality", locality)
+                    put("id", 0)
+                    put("isTopCity", false)
+                    put("cityName", pin.city)
+                    put("landmark", pin.formattedAddress.ifBlank { locality })
+                    put("addressId", kotlinx.serialization.json.JsonNull)
+                },
+            )
         }
         return json.encodeToString(JsonObject.serializer(), payload)
     }
@@ -529,7 +579,11 @@ class BlinkitConnector(
             ?: JsonObject(emptyMap())
 
         val unavailableByProduct = mutableMapOf<String, Int>()
-        val shipments = root["shipments"]?.asArrayOrNull().orEmpty()
+        val repricedUnitByProduct = mutableMapOf<String, Long>()
+        val repricedMrpByProduct = mutableMapOf<String, Long>()
+        val shipments = root["shipments"]?.asArrayOrNull()
+            ?: root["cart_data"]?.asObjectOrNull()?.get("shipments")?.asArrayOrNull()
+            ?: emptyList()
         for (shipment in shipments) {
             val shipmentItems = shipment.asObjectOrNull()?.get("items")?.asArrayOrNull().orEmpty()
             for (item in shipmentItems) {
@@ -539,34 +593,90 @@ class BlinkitConnector(
                 if (unavailableQty > 0) {
                     unavailableByProduct[pid] = (unavailableByProduct[pid] ?: 0) + unavailableQty
                 }
+                parseRupeesToPaise(itemObj["price"])?.takeIf { it > 0L }?.let { livePrice ->
+                    repricedUnitByProduct[pid] = livePrice
+                }
+                parseRupeesToPaise(itemObj["mrp"])?.takeIf { it > 0L }?.let { liveMrp ->
+                    repricedMrpByProduct[pid] = liveMrp
+                }
             }
         }
 
         val missingItemsCount = unavailableByProduct.values.sum()
         val lineItems = requestedItems.map { item ->
-            val unavailableQty = unavailableByProduct[item.productId()] ?: 0
+            val pid = item.productId()
+            val unavailableQty = unavailableByProduct[pid] ?: 0
+            val effectiveUnitPrice = repricedUnitByProduct[pid] ?: item.unitPricePaise
+            val effectiveMrp = repricedMrpByProduct[pid] ?: item.mrpPaise
             CartLineItem(
                 catalogId = item.catalogId,
                 title = item.title,
                 quantity = item.quantity,
-                unitPricePaise = item.unitPricePaise,
-                mrpPaise = item.mrpPaise,
+                unitPricePaise = effectiveUnitPrice,
+                mrpPaise = effectiveMrp,
                 matchType = if (unavailableQty >= item.quantity) MatchType.OOS else MatchType.EXACT,
             )
         }
 
-        val computedSubtotal = requestedItems.sumOf { it.unitPricePaise * it.quantity }
-        val mrpTotalPaise = requestedItems.sumOf { it.mrpPaise * it.quantity }
+        val computedSubtotal = lineItems.sumOf { it.unitPricePaise * it.quantity }
+        val mrpTotalPaise = parseRupeesToPaise(billDetails["total_mrp"])?.takeIf { it > 0L }
+            ?: lineItems.sumOf { it.mrpPaise * it.quantity }
 
         val deliveryPaise = parseRupeesToPaise(billDetails["delivery_charge"]) ?: 0L
         val handlingPaise = parseRupeesToPaise(billDetails["additional_charge"]) ?: 0L
         val smallCartPaise = parseRupeesToPaise(billDetails["small_cart_charge"]) ?: 0L
-        val surgePaise = parseRupeesToPaise(billDetails["surge_charge_v2"])
+        val surgeObj = billDetails["surge_charge_v2"]?.asObjectOrNull()
+        val surgePaise = parseRupeesToPaise(surgeObj?.get("surge_amount"))
+            ?: parseRupeesToPaise(billDetails["surge_charge_v2"])
             ?: parseRupeesToPaise(billDetails["surge_charge"])
             ?: 0L
         val slotPaise = parseRupeesToPaise(billDetails["slot_charge"]) ?: 0L
         val taxOnChargesPaise = parseRupeesToPaise(billDetails["total_tax_on_charges"]) ?: 0L
-        val otherPaise = parseRupeesToPaise(billDetails["round_off_amount"]) ?: 0L
+        val roundOffPaise = parseRupeesToPaise(billDetails["round_off_amount"]) ?: 0L
+
+        val itemSubtotalPaise = parseRupeesToPaise(billDetails["total_cost"])?.takeIf { it > 0L }
+            ?: parseRupeesToPaise(billDetails["item_total"])?.takeIf { it > 0L }
+            ?: computedSubtotal
+
+        val flatDeliveryAttrs = billDetails["flat_delivery_charge_attributes"]?.asObjectOrNull()
+        val gradedFreeThresholdPaise = flatDeliveryAttrs
+            ?.get("graded_delivery_charge_constructs")
+            ?.asArrayOrNull()
+            ?.firstNotNullOfOrNull { tier ->
+                val tierObj = tier.asObjectOrNull() ?: return@firstNotNullOfOrNull null
+                val tierCharge = parseRupeesToPaise(tierObj["delivery_charge"]) ?: return@firstNotNullOfOrNull null
+                val tierMin = parseRupeesToPaise(tierObj["min_amount"]) ?: return@firstNotNullOfOrNull null
+                if (tierCharge == 0L && tierMin > 0L) tierMin else null
+            }
+
+        val freeDeliveryThresholdPaise = gradedFreeThresholdPaise
+            ?: parseRupeesToPaise(flatDeliveryAttrs?.get("free_delivery_mov"))?.takeIf { it > 0L }
+            ?: parseRupeesToPaise(flatDeliveryAttrs?.get("min_order_value"))?.takeIf { it > 0L }
+            ?: parseRupeesToPaise(billDetails["free_delivery_mov"])?.takeIf { it > 0L }
+            ?: httpClient.currentConfig.feeSlabs.freeDeliveryThresholdPaise.takeIf { it > 0L }
+
+        val amountToFreeDeliveryPaise = freeDeliveryThresholdPaise?.let { threshold ->
+            (threshold - itemSubtotalPaise).coerceAtLeast(0L)
+        }
+
+        val knownChargesSum = itemSubtotalPaise +
+            deliveryPaise +
+            handlingPaise +
+            smallCartPaise +
+            surgePaise +
+            slotPaise +
+            taxOnChargesPaise +
+            roundOffPaise
+
+        val netPayablePaise = parseRupeesToPaise(billDetails["payable_amount"])
+            ?: parseRupeesToPaise(billDetails["bill_total"])
+            ?: knownChargesSum
+
+        val reconciledOtherPaise = if (netPayablePaise > knownChargesSum && (netPayablePaise - knownChargesSum) > 1L) {
+            roundOffPaise + (netPayablePaise - knownChargesSum)
+        } else {
+            roundOffPaise
+        }
 
         val fees = CartFees(
             deliveryPaise = deliveryPaise,
@@ -575,23 +685,8 @@ class BlinkitConnector(
             surgePaise = surgePaise,
             slotPaise = slotPaise,
             taxOnChargesPaise = taxOnChargesPaise,
-            otherPaise = otherPaise,
+            otherPaise = reconciledOtherPaise,
         )
-
-        val itemSubtotalPaise = parseRupeesToPaise(billDetails["item_total"]) ?: computedSubtotal
-        val freeDeliveryThresholdPaise = parseRupeesToPaise(billDetails["free_delivery_mov"])
-            ?: parseRupeesToPaise(
-                billDetails["flat_delivery_charge_attributes"]?.asObjectOrNull()?.get("min_order_value"),
-            )
-            ?: httpClient.currentConfig.feeSlabs.freeDeliveryThresholdPaise.takeIf { it > 0L }
-
-        val amountToFreeDeliveryPaise = freeDeliveryThresholdPaise?.let { threshold ->
-            (threshold - itemSubtotalPaise).coerceAtLeast(0L)
-        }
-
-        val netPayablePaise = parseRupeesToPaise(billDetails["payable_amount"])
-            ?: parseRupeesToPaise(billDetails["bill_total"])
-            ?: (itemSubtotalPaise + deliveryPaise + handlingPaise + smallCartPaise + surgePaise + slotPaise + taxOnChargesPaise + otherPaise)
 
         return CartQuote(
             platformId = PlatformId.BLINKIT,
@@ -653,6 +748,7 @@ class BlinkitConnector(
         const val BASE_URL = "https://blinkit.com"
         const val DEFAULT_CHECKOUT_URL = "https://blinkit.com/cart"
         const val LOCAL_STORAGE_CART_KEY = "cart"
+        const val LOCAL_STORAGE_LOCATION_KEY = "location"
         const val DEVICE_ID_COOKIE = "gr_1_deviceId"
 
         private const val RN_BUNDLE_VERSION = "1009003012"

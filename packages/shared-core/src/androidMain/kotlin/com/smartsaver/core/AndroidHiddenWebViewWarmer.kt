@@ -141,6 +141,45 @@ class AndroidHiddenWebViewWarmer(
         }
     }
 
+    override suspend fun evaluateInPage(
+        platformId: PlatformId,
+        origin: String,
+        script: String,
+        timeoutMs: Long,
+    ): String? {
+        require(CompiledAllowlists.isOriginAllowed(platformId, origin)) {
+            "Origin not allowed for ${platformId.wireName}: $origin"
+        }
+
+        val currentUrl = withContext(Dispatchers.Main) {
+            mutex.withLock { webViews[platformId] }?.url
+        }
+        if (currentUrl.isNullOrBlank() || !currentUrl.startsWith("https://")) {
+            warm(platformId, origin, timeoutMs.coerceAtLeast(6_000L))
+        }
+
+        val webView = withContext(Dispatchers.Main) {
+            getOrCreateWebView(platformId, origin)
+        }
+
+        return withTimeout(timeoutMs) {
+            val resultDeferred = CompletableDeferred<String?>()
+            withContext(Dispatchers.Main) {
+                webView.evaluateJavascript(script) { value ->
+                    resultDeferred.complete(value)
+                }
+            }
+            val raw = resultDeferred.await()
+            if (raw.isNullOrBlank() || raw == "null") {
+                null
+            } else {
+                runCatching {
+                    JSONTokener(raw).nextValue() as? String
+                }.getOrNull() ?: raw
+            }
+        }
+    }
+
     override suspend fun warm(platformId: PlatformId, origin: String, timeoutMs: Long) {
         require(CompiledAllowlists.isOriginAllowed(platformId, origin)) {
             "Origin not allowed for ${platformId.wireName}: $origin"
