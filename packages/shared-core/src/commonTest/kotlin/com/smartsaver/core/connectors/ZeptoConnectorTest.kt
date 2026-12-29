@@ -196,9 +196,14 @@ class ZeptoConnectorTest {
 
         val engine = MockEngine { request ->
             calls += 1
-            assertEquals("/user-search-service/api/v3/search", request.url.encodedPath)
+            assertEquals("/search-federator-service/api/v1/search", request.url.encodedPath)
+            assertEquals("curd", request.url.parameters["query"])
+            assertEquals("SHOW_ALL_RESULTS", request.url.parameters["mode"])
             assertEquals("true", request.headers["X-WITHOUT-BEARER"])
             assertEquals("store-9", request.headers["storeId"])
+            assertEquals("store-9", request.headers["store_id"])
+            assertTrue(!request.headers["x-widget-id"].isNullOrBlank())
+            assertEquals("""{"store-9":-1}""", request.headers["store_etas"])
             if (calls == 1) {
                 respond(SEARCH_FIXTURE, HttpStatusCode.OK, jsonHeaders())
             } else {
@@ -568,19 +573,64 @@ class ZeptoConnectorTest {
               ]
             }
         """.trimIndent()
+
+        private val FEDERATOR_SEARCH_FIXTURE = """
+            {
+              "hasReachedEnd": true,
+              "layout": [
+                {
+                  "widgetId": "PRODUCT_GRID",
+                  "data": {
+                    "resolver": {
+                      "data": {
+                        "items": [
+                          {
+                            "productResponse": {
+                              "id": "sp-fed-1",
+                              "storeId": "real-1",
+                              "mrp": 4500,
+                              "sellingPrice": 4300,
+                              "discountedSellingPrice": 4300,
+                              "availableQuantity": 12,
+                              "outOfStock": false,
+                              "product": {
+                                "name": "Amul A2 Buffalo Fresh Milk | Pouch",
+                                "brand": "Amul"
+                              },
+                              "productVariant": {
+                                "id": "pv-fed-1",
+                                "formattedPacksize": "500 ml",
+                                "images": [{ "path": "cms/product_variant/milk.png" }]
+                              }
+                            }
+                          }
+                        ]
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+        """.trimIndent()
     }
 
     @Test
-    fun searchForwardsWebOriginCookiesAndFullCompatibleComponents() = runRealTimeTest {
+    fun searchForwardsWebOriginCookiesAndFederatorHeaders() = runRealTimeTest {
         var sentCookie: String? = null
-        var sentComponents: String? = null
+        var sentCsrfSecret: String? = null
+        var sentStoreId: String? = null
+        var sentStoreIds: String? = null
+        var sentStoreEtas: String? = null
         var sentDeviceId: String? = null
         val engine = MockEngine { request ->
             sentCookie = request.headers[HttpHeaders.Cookie]
-            sentComponents = request.headers["compatible_components"]
+            sentCsrfSecret = request.headers["x-csrf-secret"]
+            sentStoreId = request.headers["storeId"]
+            sentStoreIds = request.headers["store_ids"]
+            sentStoreEtas = request.headers["store_etas"]
             sentDeviceId = request.headers["device_id"]
             respond(
-                content = """{"layout":[]}""",
+                content = FEDERATOR_SEARCH_FIXTURE,
                 status = HttpStatusCode.OK,
                 headers = jsonHeaders(),
             )
@@ -590,7 +640,7 @@ class ZeptoConnectorTest {
         val domainScopedBridge = object : CookieBridge {
             override suspend fun getCookieHeader(url: String): String? =
                 if (url.startsWith("https://www.zepto.com")) {
-                    "aws-waf-token=waf-123; XSRF-TOKEN=xsrf-9; ssi={\"storeId\":\"s1\"}"
+                    "aws-waf-token=waf-123; XSRF-TOKEN=xsrf-9; csrfSecret=sec-7; ssi={\"storeId\":\"s1\"}"
                 } else {
                     null
                 }
@@ -602,11 +652,68 @@ class ZeptoConnectorTest {
         val client = ProviderHttpClient(zeptoConfig(), HttpClient(engine), domainScopedBridge)
         val connector = ZeptoConnector(client, domainScopedBridge, gate)
 
-        connector.search("milk", StoreContext(PlatformId.ZEPTO, pin.addressId, darkStoreId = "s1"), pin)
+        val offers = connector.search(
+            query = "milk",
+            context = StoreContext(
+                platformId = PlatformId.ZEPTO,
+                addressId = pin.addressId,
+                darkStoreId = "zepto-ds-122018",
+                providerMetadata = mapOf("store_ids" to "real-1,real-2"),
+            ),
+            pin = pin,
+        )
 
         assertTrue(sentCookie?.contains("aws-waf-token=waf-123") == true)
-        assertTrue(sentComponents?.contains("SEARCH_PRODUCT_GRID_V2") == true)
-        assertTrue(sentComponents?.contains("SUPER_SAVER:1") == true)
+        assertEquals("sec-7", sentCsrfSecret)
+        assertEquals("real-1", sentStoreId)
+        assertEquals("real-1,real-2", sentStoreIds)
+        assertEquals("""{"real-1":-1,"real-2":-1}""", sentStoreEtas)
         assertTrue(Regex("^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$").matches(sentDeviceId.orEmpty()))
+        assertEquals(1, offers.size)
+        val offer = offers.single()
+        assertEquals("Amul A2 Buffalo Fresh Milk | Pouch", offer.title)
+        assertEquals("Amul", offer.brand)
+        assertEquals("500 ml", offer.packText)
+        assertEquals(4300L, offer.pricePaise)
+        assertEquals("https://cdn.zeptonow.com/production/cms/product_variant/milk.png", offer.imageUrl)
+        assertEquals("real-1", (offer.cartHandle as ProviderCartHandle.Zepto).storeId)
+    }
+
+    @Test
+    fun http429ThrottleThrowsChallengeCooldownOnSubsequentSearch() = runRealTimeTest {
+        var now = 1_000L
+        var searchCalls = 0
+        val bridge = FakeCookieBridge()
+        val gate = ProviderSessionGate(warmSlots = WarmSlots(2), warmer = FakeWarmer())
+        val engine = MockEngine {
+            searchCalls += 1
+            respond("", HttpStatusCode.TooManyRequests, jsonHeaders())
+        }
+        val client = ProviderHttpClient(
+            initialConfig = zeptoConfig(),
+            httpClient = HttpClient(engine),
+            cookieBridge = bridge,
+            challengeRecovery = ChallengeRecovery(cooldownMs = 1L, nowMs = { now }),
+        )
+        val connector = ZeptoConnector(client, bridge, gate, nowMs = { now })
+        val ctx = StoreContext(PlatformId.ZEPTO, pin.addressId, darkStoreId = "store-9")
+
+        var firstErr: Throwable? = null
+        try {
+            connector.search("milk", ctx, pin)
+        } catch (t: Throwable) {
+            firstErr = t
+        }
+        assertTrue(firstErr is com.smartsaver.core.http.ProviderHttpException.ChallengeRequired)
+        assertEquals(1, searchCalls)
+
+        var secondErr: Throwable? = null
+        try {
+            connector.search("milk", ctx, pin)
+        } catch (t: Throwable) {
+            secondErr = t
+        }
+        assertTrue(secondErr is com.smartsaver.core.http.ProviderHttpException.ChallengeCooldown)
+        assertEquals(1, searchCalls)
     }
 }

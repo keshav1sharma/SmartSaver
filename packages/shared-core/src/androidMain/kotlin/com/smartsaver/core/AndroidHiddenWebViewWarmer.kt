@@ -78,8 +78,7 @@ class AndroidHiddenWebViewWarmer(
 
         val originBase = CompiledAllowlists.extractHttpsOrigin(origin)
         val urlBase = CompiledAllowlists.extractHttpsOrigin(url)
-        val isSameOrigin = originBase != null && originBase.equals(urlBase, ignoreCase = true)
-        val credentialsMode = if (isSameOrigin) "include" else "omit"
+        val credentialsMode = if (isSameOriginOrSameSite(originBase, urlBase)) "include" else "omit"
 
         val startJs = """
             (function() {
@@ -251,6 +250,33 @@ class AndroidHiddenWebViewWarmer(
             return existing
         }
         return created
+    }
+
+    private fun isSameOriginOrSameSite(originBase: String?, urlBase: String?): Boolean {
+        if (originBase == null || urlBase == null) return false
+        if (originBase.equals(urlBase, ignoreCase = true)) return true
+        val originSite = extractSiteDomain(originBase) ?: return false
+        val urlSite = extractSiteDomain(urlBase) ?: return false
+        return originSite.equals(urlSite, ignoreCase = true)
+    }
+
+    private fun extractSiteDomain(origin: String): String? {
+        val host = origin
+            .substringAfter("://", "")
+            .substringBefore('/')
+            .substringBefore(':')
+            .trim()
+            .lowercase()
+        if (host.isEmpty()) return null
+        val labels = host.split('.').filter { it.isNotEmpty() }
+        if (labels.size < 2) return host
+        val secondLevelSuffix = setOf("co", "com", "org", "net", "gov", "edu", "ac")
+        val takeCount = if (labels.size >= 3 && labels.last().length == 2 && labels[labels.size - 2] in secondLevelSuffix) {
+            3
+        } else {
+            2
+        }
+        return labels.takeLast(takeCount).joinToString(".")
     }
 
     companion object {

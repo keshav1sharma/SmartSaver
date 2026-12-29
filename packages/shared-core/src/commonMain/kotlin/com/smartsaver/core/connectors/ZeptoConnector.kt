@@ -19,6 +19,7 @@ import com.smartsaver.core.model.QuoteStatus
 import com.smartsaver.core.model.ShadowCartLedger
 import com.smartsaver.core.model.WarmMode
 import com.smartsaver.core.session.ProviderSessionGate
+import io.ktor.http.encodeURLParameter
 import kotlinx.coroutines.CancellationException
 import kotlinx.datetime.Clock
 import kotlinx.serialization.json.Json
@@ -53,6 +54,7 @@ class ZeptoConnector(
     override val platformId: PlatformId = PlatformId.ZEPTO
 
     private var throttleUntilMs: Long = 0L
+    private var throttleStatusCode: Int = 0
 
     override suspend fun checkServiceabilityAndEta(pin: DeliveryPin): StoreContext =
         sessionGate.execute(
@@ -175,7 +177,11 @@ class ZeptoConnector(
     override suspend fun search(query: String, context: StoreContext, pin: DeliveryPin): List<StoreOffer> {
         val trimmedQuery = query.trim()
         if (trimmedQuery.isEmpty()) return emptyList()
-        if (isThrottled()) return emptyList()
+        if (isThrottled()) {
+            if (throttleStatusCode == 299) return emptyList()
+            val remainingMs = (throttleUntilMs - nowMs()).coerceAtLeast(1L)
+            throw ProviderHttpException.ChallengeCooldown(PlatformId.ZEPTO, remainingMs)
+        }
 
         return sessionGate.execute(
             platformId = PlatformId.ZEPTO,
@@ -189,10 +195,12 @@ class ZeptoConnector(
                 ?: context.darkStoreId.orEmpty())
                 .takeUnless { it.startsWith("zepto-ds-") }
                 .orEmpty()
-            var primaryStoreId = (context.darkStoreId
-                ?: storeIdsHeader.split(',').firstOrNull()?.takeIf { it.isNotBlank() })
-                ?.takeUnless { it.startsWith("zepto-ds-") }
-                .orEmpty()
+            var primaryStoreId = context.darkStoreId
+                ?.takeUnless { it.isBlank() || it.startsWith("zepto-ds-") }
+                ?: storeIdsHeader.split(',')
+                    .map { it.trim() }
+                    .firstOrNull { it.isNotBlank() && !it.startsWith("zepto-ds-") }
+                    .orEmpty()
 
             var sessionHeaders = buildSessionHeaders(cookieHeader)
             if (primaryStoreId.isBlank() && storeIdsHeader.isBlank()) {
@@ -223,65 +231,73 @@ class ZeptoConnector(
             val seenIds = mutableSetOf<String>()
             var lastChallengeError: ProviderHttpException.ChallengeRequired? = null
 
-            for (page in 0 until maxPages) {
-                val requestBody = json.encodeToString(
+            val storeIdsList = storeIdsHeader.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+            val storeEtasHeader = if (storeIdsList.isNotEmpty()) {
+                json.encodeToString(
                     JsonObject.serializer(),
-                    buildJsonObject {
-                        put("query", trimmedQuery)
-                        put("pageNumber", page)
-                        put("mode", "SHOW_ALL_RESULTS")
-                        put("intentId", "")
-                        put("userSessionId", "")
-                    },
+                    buildJsonObject { storeIdsList.forEach { put(it, -1) } },
                 )
+            } else {
+                ""
+            }
+
+            for (page in 0 until maxPages) {
+                val searchUrl = "$BFF_BASE_URL/search-federator-service/api/v1/search" +
+                    "?query=${trimmedQuery.encodeURLParameter()}&mode=SHOW_ALL_RESULTS&pageNumber=$page"
 
                 val searchHeaders = buildMap {
                     putAll(baseHeaders())
                     putAll(sessionHeaders)
-                    put("Content-Type", "application/json")
                     put("X-WITHOUT-BEARER", "true")
-                    put("compatible_components", COMPATIBLE_COMPONENTS_SEARCH)
-                    if (primaryStoreId.isNotEmpty()) put("storeId", primaryStoreId)
+                    put("x-widget-id", requestIdProvider())
+                    if (primaryStoreId.isNotEmpty()) {
+                        put("storeId", primaryStoreId)
+                        put("store_id", primaryStoreId)
+                    }
                     if (storeIdsHeader.isNotEmpty()) put("store_ids", storeIdsHeader)
+                    if (storeEtasHeader.isNotEmpty()) put("store_etas", storeEtasHeader)
                 }
 
                 val webFirst = sessionGate.fetchInPage(
                     platformId = PlatformId.ZEPTO,
                     origin = WEB_ORIGIN,
-                    url = "$BFF_BASE_URL/user-search-service/api/v3/search",
-                    method = "POST",
+                    url = searchUrl,
+                    method = "GET",
                     headers = searchHeaders,
-                    body = requestBody,
                 )
                 val responseBody = if (webFirst != null && webFirst.statusCode == 200) {
                     challengeRecovery?.reset(PlatformId.ZEPTO)
                     webFirst.body
                 } else {
                     try {
-                        httpClient.post(
-                            url = "$BFF_BASE_URL/user-search-service/api/v3/search",
-                            body = requestBody,
+                        httpClient.get(
+                            url = searchUrl,
                             headersProvider = { cfg ->
                                 buildMap {
                                     putAll(baseHeaders(cfg))
                                     putAll(sessionHeaders)
-                                    put("Content-Type", "application/json")
                                     put("X-WITHOUT-BEARER", "true")
-                                    put("compatible_components", COMPATIBLE_COMPONENTS_SEARCH)
-                                    if (primaryStoreId.isNotEmpty()) put("storeId", primaryStoreId)
+                                    put("x-widget-id", requestIdProvider())
+                                    if (primaryStoreId.isNotEmpty()) {
+                                        put("storeId", primaryStoreId)
+                                        put("store_id", primaryStoreId)
+                                    }
                                     if (storeIdsHeader.isNotEmpty()) put("store_ids", storeIdsHeader)
+                                    if (storeEtasHeader.isNotEmpty()) put("store_etas", storeEtasHeader)
                                 }
                             },
                         ).body
                     } catch (e: ProviderHttpException.ChallengeRequired) {
                         lastChallengeError = e
                         if (e.statusCode == 299 || e.statusCode == 429) {
+                            throttleStatusCode = e.statusCode
                             throttleUntilMs = nowMs() + httpClient.currentConfig.rateLimits.searchCooldownMs
                         }
                         break
                     }
                 }
 
+                val pageObj = parseJsonObject(responseBody)
                 val pageOffers = parseSearchOffers(responseBody, primaryStoreId)
                 if (pageOffers.isEmpty()) break
 
@@ -290,6 +306,7 @@ class ZeptoConnector(
                         offers.add(offer)
                     }
                 }
+                if (pageObj["hasReachedEnd"]?.jsonPrimitive?.booleanOrNull == true) break
             }
 
             val errToThrow = lastChallengeError
@@ -419,6 +436,7 @@ class ZeptoConnector(
 
     override suspend fun signOut() {
         throttleUntilMs = 0L
+        throttleStatusCode = 0
         httpClient.incrementSessionGeneration()
         sessionGate.markEvicted(PlatformId.ZEPTO)
         onSignOutCallback?.invoke()
@@ -450,6 +468,7 @@ class ZeptoConnector(
         val sessionId = extractCookieValue(cookieHeader, "session_id") ?: sessionIdFallback
         val requestId = requestIdProvider()
         val xsrfToken = extractCookieValue(cookieHeader, "XSRF-TOKEN")
+        val csrfSecret = extractCookieValue(cookieHeader, "csrfSecret")
 
         return buildMap {
             if (!cookieHeader.isNullOrBlank()) {
@@ -465,6 +484,9 @@ class ZeptoConnector(
             if (!xsrfToken.isNullOrBlank()) {
                 put("request-signature", xsrfToken)
                 put("x-xsrf-token", xsrfToken)
+            }
+            if (!csrfSecret.isNullOrBlank()) {
+                put("x-csrf-secret", csrfSecret)
             }
         }
     }
@@ -521,15 +543,17 @@ class ZeptoConnector(
         val offers = mutableListOf<StoreOffer>()
 
         for (entry in layout) {
-            val items = entry.asObjectOrNull()
+            val resolver = entry.asObjectOrNull()
                 ?.get("data")?.asObjectOrNull()
                 ?.get("resolver")?.asObjectOrNull()
-                ?.get("items")?.asArrayOrNull()
+            val items = resolver?.get("data")?.asObjectOrNull()?.get("items")?.asArrayOrNull()
+                ?: resolver?.get("items")?.asArrayOrNull()
                 ?: continue
 
             for (item in items) {
                 val productResponse = item.asObjectOrNull()?.get("productResponse")?.asObjectOrNull()
                     ?: continue
+                val product = productResponse["product"]?.asObjectOrNull()
                 val variant = productResponse["productVariant"]?.asObjectOrNull()
                 val variantId = variant?.get("id")?.jsonPrimitive?.contentOrNull
                     ?: productResponse["productVariantId"]?.jsonPrimitive?.contentOrNull
@@ -540,8 +564,20 @@ class ZeptoConnector(
                 val storeId = productResponse["storeId"]?.jsonPrimitive?.contentOrNull
                     ?: defaultStoreId
 
-                val title = productResponse["name"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                val title = (product?.get("name")?.jsonPrimitive?.contentOrNull
+                    ?: productResponse["name"]?.jsonPrimitive?.contentOrNull
+                    ?: variant?.get("name")?.jsonPrimitive?.contentOrNull)
+                    ?.trim()
+                    .orEmpty()
                 if (title.isEmpty()) continue
+
+                val brand = (product?.get("brand")?.jsonPrimitive?.contentOrNull
+                    ?: productResponse["brand"]?.jsonPrimitive?.contentOrNull)
+                    ?.takeIf { it.isNotBlank() }
+
+                val packText = (variant?.get("formattedPacksize")?.jsonPrimitive?.contentOrNull
+                    ?: productResponse["formattedPacksize"]?.jsonPrimitive?.contentOrNull)
+                    .orEmpty()
 
                 val pricePaise = productResponse["discountedSellingPrice"]?.jsonPrimitive?.longOrNull
                     ?: productResponse["sellingPrice"]?.jsonPrimitive?.longOrNull
@@ -552,18 +588,25 @@ class ZeptoConnector(
                 val outOfStock = productResponse["outOfStock"]?.jsonPrimitive?.booleanOrNull == true
                 val inStock = !outOfStock && (availableQuantity == null || availableQuantity > 0)
 
-                val imageUrl = variant?.get("images")?.asArrayOrNull()
+                val rawImageUrl = variant?.get("images")?.asArrayOrNull()
                     ?.firstOrNull()?.asObjectOrNull()
                     ?.get("path")?.jsonPrimitive?.contentOrNull
                     ?: productResponse["imageUrl"]?.jsonPrimitive?.contentOrNull
+                val imageUrl = rawImageUrl?.takeIf { it.isNotBlank() }?.let { path ->
+                    if (path.startsWith("http://") || path.startsWith("https://")) {
+                        path
+                    } else {
+                        "$IMAGE_CDN_BASE/${path.trimStart('/')}"
+                    }
+                }
 
                 offers.add(
                     StoreOffer(
                         platformId = PlatformId.ZEPTO,
                         catalogId = variantId,
                         title = title,
-                        brand = productResponse["brand"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() },
-                        packText = productResponse["formattedPacksize"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                        brand = brand,
+                        packText = packText,
                         pricePaise = pricePaise,
                         mrpPaise = mrpPaise,
                         inStock = inStock,
@@ -803,6 +846,7 @@ class ZeptoConnector(
     companion object {
         const val WEB_ORIGIN = "https://www.zepto.com"
         const val BFF_BASE_URL = "https://bff-gateway.zepto.com"
+        const val IMAGE_CDN_BASE = "https://cdn.zeptonow.com/production"
         const val DEFAULT_CHECKOUT_URL = "https://www.zepto.com/cart"
         const val LOCAL_STORAGE_CART_KEY = "zepto_cart"
         const val MIN_APP_VERSION = "18.3.0"
