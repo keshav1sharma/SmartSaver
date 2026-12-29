@@ -61,6 +61,7 @@ data class DesiredCartItem(
     val mrpPaise: Long,
     val cartHandle: ProviderCartHandle,
     val imageUrl: String? = null,
+    val packText: String = "",
 )
 
 @Serializable

@@ -183,6 +183,7 @@ class BlinkitConnector(
         }
 
         val localStoragePayload = mapOf(
+            LOCAL_STORAGE_LOCATION_KEY to buildLocalStorageLocationJson(pin),
             LOCAL_STORAGE_CART_KEY to buildLocalStorageCartJson(items),
         )
 
@@ -398,7 +399,7 @@ class BlinkitConnector(
                                 put("product_id", productId.toIntOrNull() ?: 0)
                                 put("price", (item.unitPricePaise / 100L).toInt())
                                 put("image_url", item.imageUrl.orEmpty())
-                                put("unit", "")
+                                put("unit", item.packText)
                                 put("mrp", (item.mrpPaise / 100L).toInt())
                                 put("group_id", 0)
                             },
@@ -424,6 +425,27 @@ class BlinkitConnector(
             put("cart_state", "valid")
             put("id", "")
             put("cartItems", buildJsonObject {})
+        }
+        return json.encodeToString(JsonObject.serializer(), payload)
+    }
+
+    private fun buildLocalStorageLocationJson(pin: DeliveryPin): String {
+        val locality = pin.label.ifBlank { pin.formattedAddress }
+        val payload = buildJsonObject {
+            put(
+                "coords",
+                buildJsonObject {
+                    put("isDefault", false)
+                    put("lat", pin.lat)
+                    put("lon", pin.lng)
+                    put("locality", locality)
+                    put("id", 0)
+                    put("isTopCity", false)
+                    put("cityName", pin.city)
+                    put("landmark", pin.formattedAddress.ifBlank { locality })
+                    put("addressId", kotlinx.serialization.json.JsonNull)
+                },
+            )
         }
         return json.encodeToString(JsonObject.serializer(), payload)
     }
@@ -653,6 +675,7 @@ class BlinkitConnector(
         const val BASE_URL = "https://blinkit.com"
         const val DEFAULT_CHECKOUT_URL = "https://blinkit.com/cart"
         const val LOCAL_STORAGE_CART_KEY = "cart"
+        const val LOCAL_STORAGE_LOCATION_KEY = "location"
         const val DEVICE_ID_COOKIE = "gr_1_deviceId"
 
         private const val RN_BUNDLE_VERSION = "1009003012"

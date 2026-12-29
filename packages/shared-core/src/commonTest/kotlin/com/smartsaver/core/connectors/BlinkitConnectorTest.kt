@@ -322,6 +322,7 @@ class BlinkitConnectorTest {
             unitPricePaise = 2750L,
             mrpPaise = 2800L,
             cartHandle = ProviderCartHandle.Simple("400101"),
+            packText = "500 ml",
         )
 
         val emptyResult = connector.syncCheckoutCart(emptyList(), PreExistingCartPolicy.UNTOUCHED, null, ctx, pin)
@@ -337,9 +338,17 @@ class BlinkitConnectorTest {
         assertNotNull(preloadJson)
         val preloadObj = Json.parseToJsonElement(preloadJson).jsonObject
         val preloadItems = preloadObj["items"]!!.jsonObject
-        assertEquals(400101, preloadItems["400101"]!!.jsonObject["product"]!!.jsonObject["product_id"]!!.jsonPrimitive.content.toInt())
+        val preloadProduct = preloadItems["400101"]!!.jsonObject["product"]!!.jsonObject
+        assertEquals(400101, preloadProduct["product_id"]!!.jsonPrimitive.content.toInt())
+        assertEquals("500 ml", preloadProduct["unit"]!!.jsonPrimitive.content)
         assertEquals(2, preloadItems["400101"]!!.jsonObject["quantity"]!!.jsonPrimitive.content.toInt())
         assertTrue(preloadObj.containsKey("cartItems"))
+
+        val locationJson = syncResult.localStoragePayload[BlinkitConnector.LOCAL_STORAGE_LOCATION_KEY]
+        assertNotNull(locationJson)
+        val coords = Json.parseToJsonElement(locationJson).jsonObject["coords"]!!.jsonObject
+        assertEquals(pin.lat, coords["lat"]!!.jsonPrimitive.content.toDouble(), 0.0001)
+        assertEquals(pin.lng, coords["lon"]!!.jsonPrimitive.content.toDouble(), 0.0001)
 
         val handoff = connector.buildCheckoutHandoff(syncResult, ctx)
         assertEquals(PlatformId.BLINKIT, handoff.platformId)

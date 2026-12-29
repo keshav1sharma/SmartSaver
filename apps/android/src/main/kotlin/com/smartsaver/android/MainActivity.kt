@@ -265,6 +265,7 @@ private fun SmartSaverRoot(
                 mrpPaise = line.mrpPaise,
                 cartHandle = knownHandle,
                 imageUrl = matchedOffer?.imageUrl,
+                packText = matchedOffer?.packText.orEmpty(),
             )
         }
     }
@@ -307,7 +308,7 @@ private fun SmartSaverRoot(
                     localStoragePreload = webViewPayload?.localStoragePreload.orEmpty(),
                     clearIndexedDbBeforeLoad = webViewPayload?.clearIndexedDbBeforeLoad
                         ?: (quote.platformId == PlatformId.INSTAMART),
-                    appHandoffNote = quote.checkout.appHandoffNote ?: config.capabilities.appHandoffNote,
+                    appHandoffNote = null,
                     shareCartUrl = (syncOutcome as? CheckoutSyncOutcome.Synced)?.result?.shareCartUrl
                         ?: fallbackUrl,
                 )
