@@ -69,9 +69,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.smartsaver.android.data.AppContainer
+import com.smartsaver.android.data.StoreCatalog
 import com.smartsaver.android.features.accounts.AccountSessionStore
 import com.smartsaver.android.features.accounts.AccountsScreen
 import com.smartsaver.android.features.accounts.AccountsViewModel
+import com.smartsaver.android.features.accounts.FullScreenStoreSignInOverlay
 import com.smartsaver.android.features.address.PinPickerScreen
 import com.smartsaver.android.features.address.PinPickerViewModel
 import com.smartsaver.android.features.basket.BasketScreen
@@ -239,6 +241,7 @@ private fun SmartSaverRoot(
         )
     }
     val basketState by basketViewModel.uiState.collectAsState()
+    val accountsState by accountsViewModel.uiState.collectAsState()
     val backendState by container.backendState.collectAsState()
 
     val homeViewModel = remember {
@@ -433,7 +436,7 @@ private fun SmartSaverRoot(
     val scheme = MaterialTheme.colorScheme
     val colors = SmartSaverTheme.colors
     val view = LocalView.current
-    val isOverlayOpen = showPinPicker || selectedCategory != null || showCategoriesDirectory
+    val isOverlayOpen = showPinPicker || selectedCategory != null || showCategoriesDirectory || accountsState.signInStore != null
     val useDarkStatusBarIcons = !colors.isDark && (isOverlayOpen || activeTab != AppTab.HOME)
     if (!view.isInEditMode) {
         SideEffect {
@@ -629,6 +632,22 @@ private fun SmartSaverRoot(
                     onSelectTab = { activeTab = it },
                 )
             }
+        }
+
+        accountsState.signInStore?.let { platformId ->
+            val meta = StoreCatalog.metadata(platformId)
+            FullScreenStoreSignInOverlay(
+                platformId = platformId,
+                displayName = meta.displayName,
+                loginUrl = meta.loginUrl,
+                selectedPin = pinState.selectedPin,
+                onDismiss = accountsViewModel::dismissSignInSheet,
+                onConfirmSignedIn = {
+                    CookieManager.getInstance().flush()
+                    accountsViewModel.confirmSignedIn(platformId)
+                    basketViewModel.refreshComparison()
+                },
+            )
         }
     }
 }

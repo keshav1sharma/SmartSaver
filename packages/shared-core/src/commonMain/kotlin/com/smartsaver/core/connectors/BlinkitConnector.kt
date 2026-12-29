@@ -376,23 +376,54 @@ class BlinkitConnector(
     }
 
     private fun buildLocalStorageCartJson(items: List<DesiredCartItem>): String {
-        val payload = buildJsonObject {
-            put(
-                "items",
-                buildJsonArray {
-                    items.forEach { item ->
-                        add(
+        val grouped = linkedMapOf<String, DesiredCartItem>()
+        items.forEach { item ->
+            val key = item.productId()
+            val existing = grouped[key]
+            grouped[key] = if (existing == null) {
+                item
+            } else {
+                existing.copy(quantity = existing.quantity + item.quantity)
+            }
+        }
+        val totalRupees = grouped.values.sumOf { ((it.unitPricePaise / 100L) * it.quantity).toInt() }
+        val itemsMap = buildJsonObject {
+            grouped.forEach { (productId, item) ->
+                put(
+                    productId,
+                    buildJsonObject {
+                        put(
+                            "product",
                             buildJsonObject {
-                                put("product_id", item.productId())
-                                put("name", item.title)
-                                put("quantity", item.quantity)
-                                put("price", item.unitPricePaise / 100.0)
-                                put("mrp", item.mrpPaise / 100.0)
+                                put("product_id", productId.toIntOrNull() ?: 0)
+                                put("price", (item.unitPricePaise / 100L).toInt())
+                                put("image_url", item.imageUrl.orEmpty())
+                                put("unit", "")
+                                put("mrp", (item.mrpPaise / 100L).toInt())
+                                put("group_id", 0)
                             },
                         )
-                    }
-                },
-            )
+                        put("quantity", item.quantity)
+                    },
+                )
+            }
+        }
+        val payload = buildJsonObject {
+            put("count", grouped.size)
+            put("total", totalRupees)
+            put("chargeableDeliveryCost", 0)
+            put("items", itemsMap)
+            put("promoInfo", buildJsonArray {})
+            put("paymentMode", kotlinx.serialization.json.JsonNull)
+            put("step", buildJsonArray { add(JsonPrimitive("cart")) })
+            put("version", 1)
+            put("promo_id", "")
+            put("CartAddressScreenVisible", false)
+            put("uniqueSkuInCart", grouped.size)
+            put("cart_type", "")
+            put("cart_state", "valid")
+            put("id", "")
+            put("cartItems", buildJsonObject {})
         }
         return json.encodeToString(JsonObject.serializer(), payload)
     }
