@@ -271,9 +271,12 @@ class LiveStoreRuntime(
 
     suspend fun signOut(platformId: PlatformId) {
         if (platformId == PlatformId.BLINKIT) {
-            clearBlinkitTokens()
+            blinkitTokenMutex.withLock {
+                cachedBlinkitTokens = null
+                blinkitTokenAttempted = false
+            }
         }
-        sessionGate.markEvicted(platformId)
+        runCatching { sessionGate.dispose(platformId) }
         connectors[platformId]?.signOut()
     }
 
@@ -473,6 +476,12 @@ class LiveStoreRuntime(
               try {
                 window.localStorage.removeItem('auth');
                 window.localStorage.removeItem('authKey');
+                window.localStorage.removeItem('authKeyITS');
+                window.localStorage.removeItem('user');
+                window.localStorage.removeItem('addresses');
+                window.localStorage.removeItem('addressesV2');
+                window.localStorage.removeItem('cart');
+                window.localStorage.removeItem('checkout');
               } catch (e) {}
               return 'OK';
             })();

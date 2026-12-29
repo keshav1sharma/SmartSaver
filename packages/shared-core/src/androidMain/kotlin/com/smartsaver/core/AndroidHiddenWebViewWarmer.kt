@@ -235,6 +235,22 @@ class AndroidHiddenWebViewWarmer(
         cm.flush()
     }
 
+    suspend fun clearLoadedPageStorage(platformId: PlatformId) {
+        val existing = mutex.withLock { webViews[platformId] } ?: return
+        val deferred = CompletableDeferred<Unit>()
+        withContext(Dispatchers.Main) {
+            val url = existing.url.orEmpty()
+            if (!url.startsWith("https://")) {
+                deferred.complete(Unit)
+                return@withContext
+            }
+            existing.evaluateJavascript(CLEAR_ORIGIN_STORAGE_JS) {
+                deferred.complete(Unit)
+            }
+        }
+        runCatching { withTimeout(1_500L) { deferred.await() } }
+    }
+
     override suspend fun dispose(platformId: PlatformId) {
         val removed = mutex.withLock {
             webViews.remove(platformId)
@@ -322,6 +338,29 @@ class AndroidHiddenWebViewWarmer(
         private const val BRIDGE_NAME = "SmartSaverWarmBridge"
         private const val COOKIE_POLL_INTERVAL_MS = 250L
         private const val MAX_COOKIE_POLL_ATTEMPTS = 12
+        private const val CLEAR_ORIGIN_STORAGE_JS = """
+            (function() {
+              try { window.localStorage.clear(); } catch (e) {}
+              try { window.sessionStorage.clear(); } catch (e) {}
+              try {
+                if (window.indexedDB && typeof window.indexedDB.databases === 'function') {
+                  window.indexedDB.databases().then(function(dbs) {
+                    (dbs || []).forEach(function(d) {
+                      if (d && d.name) window.indexedDB.deleteDatabase(d.name);
+                    });
+                  });
+                }
+              } catch (e) {}
+              try {
+                if (window.caches && typeof window.caches.keys === 'function') {
+                  window.caches.keys().then(function(keys) {
+                    (keys || []).forEach(function(k) { window.caches.delete(k); });
+                  });
+                }
+              } catch (e) {}
+              return 'CLEARED';
+            })();
+        """
         private val EXPECTED_COOKIES: Map<PlatformId, List<String>> = mapOf(
             PlatformId.ZEPTO to listOf("aws-waf-token", "XSRF-TOKEN", "device_id", "session_id"),
             PlatformId.INSTAMART to listOf("aws-waf-token", "__SW", "_device_id"),

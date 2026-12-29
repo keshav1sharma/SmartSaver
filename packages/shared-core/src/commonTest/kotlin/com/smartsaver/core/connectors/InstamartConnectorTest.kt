@@ -645,4 +645,103 @@ class InstamartConnectorTest {
         assertEquals("1405035", handle.storeId)
         assertTrue(first.imageUrl?.endsWith("NI_CATALOG/IMAGES/milk.png") == true)
     }
+
+    @Test
+    fun syncCheckoutCartUsesInPageFetchWithDeviceIdAndAcceptsPartialBillResponse() = runTest {
+        val fetchedUrls = mutableListOf<String>()
+        val capturedHeaders = mutableListOf<Map<String, String>>()
+        val capturedBodies = mutableListOf<String?>()
+        val inPageWarmer = object : HiddenWebViewWarmer {
+            override suspend fun warm(platformId: PlatformId, origin: String, timeoutMs: Long) = Unit
+            override suspend fun dispose(platformId: PlatformId) = Unit
+            override suspend fun disposeAll() = Unit
+            override suspend fun fetchInPage(
+                platformId: PlatformId,
+                origin: String,
+                url: String,
+                method: String,
+                headers: Map<String, String>,
+                body: String?,
+                timeoutMs: Long,
+            ): com.smartsaver.core.session.WebViewFetchResponse {
+                fetchedUrls.add(url)
+                capturedHeaders.add(headers)
+                capturedBodies.add(body)
+                return when {
+                    url.contains("select-location/v2") -> com.smartsaver.core.session.WebViewFetchResponse(
+                        statusCode = 200,
+                        body = """
+                        {
+                          "data": {
+                            "configs": {
+                              "IM_PAGE_CONFIGS": {
+                                "configInfo": {
+                                  "card": {
+                                    "podDetailsList": [
+                                      {
+                                        "podId": "778899",
+                                        "priority": 1,
+                                        "serviceabilityDetails": { "serviceabilityStatus": "SERVICEABLE", "sla": 12 }
+                                      }
+                                    ]
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                        """.trimIndent(),
+                    )
+                    url.contains("/checkout/v2/cart/clear") -> com.smartsaver.core.session.WebViewFetchResponse(
+                        statusCode = 200,
+                        body = """{"statusCode":0,"statusMessage":"cleared"}""",
+                    )
+                    url.contains("/checkout/v2/cart") -> com.smartsaver.core.session.WebViewFetchResponse(
+                        statusCode = 200,
+                        body = """{"statusCode":0,"data":{"cartId":"im-cart-1"}}""",
+                    )
+                    else -> error("Unexpected in-page URL: $url")
+                }
+            }
+        }
+
+        val client = mockHttpClient { error("HTTP fallback should not be called when in-page fetch succeeds") }
+        val bridge = InMemoryCookieBridge(mutableMapOf("_device_id" to "s%3Adev-xyz-123.sig"))
+        val connector = InstamartConnector(
+            httpClient = ProviderHttpClient(instamartConfig(), client, bridge),
+            sessionGate = ProviderSessionGate(warmer = inPageWarmer),
+            cookieBridge = bridge,
+        )
+
+        val items = listOf(
+            DesiredCartItem(
+                catalogId = "ITEM-9",
+                title = "Curd",
+                quantity = 1,
+                unitPricePaise = 4000L,
+                mrpPaise = 4500L,
+                cartHandle = ProviderCartHandle.Instamart("PROD-9", "ITEM-9", "SPIN-9", ""),
+            ),
+        )
+        val result = connector.syncCheckoutCart(
+            items = items,
+            policy = PreExistingCartPolicy.REPLACED,
+            ledger = null,
+            context = StoreContext(PlatformId.INSTAMART, samplePin.addressId, darkStoreId = null),
+            pin = samplePin,
+        )
+
+        assertTrue(result.synced)
+        assertNull(result.errorMessage)
+        assertEquals(3, fetchedUrls.size)
+        assertTrue(fetchedUrls[0].contains("select-location/v2"))
+        assertTrue(fetchedUrls[1].contains("/checkout/v2/cart/clear"))
+        assertTrue(fetchedUrls[2].contains("/checkout/v2/cart"))
+        assertTrue(capturedHeaders.all { it["x-device-id"] == "dev-xyz-123" })
+        val cartBody = assertNotNull(capturedBodies[2])
+        assertTrue(cartBody.contains("\"cartType\":\"INSTAMART\""))
+        assertTrue(cartBody.contains("\"source\":\"userInitiated\""))
+        assertTrue(cartBody.contains("\"actionType\":\"SYNC_CART\""))
+        assertTrue(cartBody.contains("\"primaryStoreId\":778899"))
+    }
 }
