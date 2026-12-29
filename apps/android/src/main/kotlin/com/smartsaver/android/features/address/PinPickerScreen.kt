@@ -25,11 +25,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -51,6 +53,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -59,6 +62,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -94,7 +98,15 @@ fun PinPickerScreen(
     val focusManager = LocalFocusManager.current
     val scheme = MaterialTheme.colorScheme
     val colors = SmartSaverTheme.colors
+    val listState = rememberLazyListState()
+    var isSearchFocused by remember { mutableStateOf(false) }
     var showFullScreenMap by remember { mutableStateOf(false) }
+
+    LaunchedEffect(isSearchFocused, state.suggestions.isNotEmpty()) {
+        if (isSearchFocused) {
+            listState.animateScrollToItem(index = 1)
+        }
+    }
 
     fun confirmDroppedPin(lat: Double, lng: Double, closeDialog: Boolean) {
         scope.launch {
@@ -216,85 +228,29 @@ fun PinPickerScreen(
         }
 
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .fillMaxSize()
-                .background(scheme.background),
+                .background(scheme.background)
+                .imePadding(),
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             // Active Pin Hero Card
-            item {
+            item(key = "pin_hero") {
                 SelectedPinBanner(pin = state.selectedPin)
             }
 
-            // GPS Detection Button
-            item {
-                OutlinedButton(
-                    onClick = ::triggerGpsClick,
-                    enabled = !state.isLocating,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, scheme.primary),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        containerColor = colors.chipSurface,
-                        contentColor = scheme.primary,
-                    ),
-                    contentPadding = PaddingValues(vertical = 12.dp),
-                ) {
-                    if (state.isLocating) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp,
-                            color = scheme.primary,
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Detecting GPS location...", style = MaterialTheme.typography.labelLarge)
-                    } else {
-                        Icon(
-                            imageVector = Icons.Rounded.MyLocation,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Use current GPS location", style = MaterialTheme.typography.labelLarge)
-                    }
-                }
-            }
-
-            state.locationError?.let { errorMsg ->
-                item {
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        color = colors.amberBg,
-                        shape = RoundedCornerShape(12.dp),
-                    ) {
-                        Text(
-                            text = errorMsg,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.amberText,
-                            modifier = Modifier.padding(12.dp),
-                        )
-                    }
-                }
-            }
-
-            // Interactive OpenFreeMap Picker Card
-            item {
-                InteractiveMapCard(
-                    pin = state.selectedPin,
-                    storeCount = state.storeContexts.size,
-                    isResolvingPin = state.isLocating,
-                    onDropPin = { lat, lng -> confirmDroppedPin(lat, lng, closeDialog = false) },
-                    onExpandMap = { showFullScreenMap = true },
-                )
-            }
-
-            // Search Area Input
-            item {
+            // Search Area Input (above the map so typing & suggestions stay clear of the keyboard)
+            item(key = "search_input") {
                 OutlinedTextField(
                     value = state.query,
                     onValueChange = viewModel::onQueryChanged,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onFocusChanged { focusState ->
+                            isSearchFocused = focusState.isFocused
+                        },
                     placeholder = {
                         Text(
                             text = "Search PG, area, or pincode",
@@ -341,7 +297,7 @@ fun PinPickerScreen(
             }
 
             if (state.suggestions.isNotEmpty()) {
-                item {
+                item(key = "suggestions_header") {
                     Text(
                         text = "Matching localities",
                         style = MaterialTheme.typography.titleMedium,
@@ -395,7 +351,7 @@ fun PinPickerScreen(
                     }
                 }
             } else if (state.hasSearchedQuery && !state.isSearching && state.query.trim().length >= PinPickerViewModel.MIN_QUERY_LENGTH) {
-                item {
+                item(key = "suggestions_empty") {
                     Text(
                         text = "No matching localities found — try a neighborhood name or 6-digit pincode.",
                         style = MaterialTheme.typography.bodySmall,
@@ -403,6 +359,68 @@ fun PinPickerScreen(
                         modifier = Modifier.padding(horizontal = 4.dp),
                     )
                 }
+            }
+
+            // GPS Detection Button
+            item(key = "gps_button") {
+                OutlinedButton(
+                    onClick = ::triggerGpsClick,
+                    enabled = !state.isLocating,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, scheme.primary),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = colors.chipSurface,
+                        contentColor = scheme.primary,
+                    ),
+                    contentPadding = PaddingValues(vertical = 12.dp),
+                ) {
+                    if (state.isLocating) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = scheme.primary,
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Detecting GPS location...", style = MaterialTheme.typography.labelLarge)
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.MyLocation,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Use current GPS location", style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+            }
+
+            state.locationError?.let { errorMsg ->
+                item(key = "location_error") {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        color = colors.amberBg,
+                        shape = RoundedCornerShape(12.dp),
+                    ) {
+                        Text(
+                            text = errorMsg,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.amberText,
+                            modifier = Modifier.padding(12.dp),
+                        )
+                    }
+                }
+            }
+
+            // Interactive OpenFreeMap Picker Card
+            item(key = "map_card") {
+                InteractiveMapCard(
+                    pin = state.selectedPin,
+                    storeCount = state.storeContexts.size,
+                    isResolvingPin = state.isLocating,
+                    onDropPin = { lat, lng -> confirmDroppedPin(lat, lng, closeDialog = false) },
+                    onExpandMap = { showFullScreenMap = true },
+                )
             }
 
             // Quick-select Indian Localities
