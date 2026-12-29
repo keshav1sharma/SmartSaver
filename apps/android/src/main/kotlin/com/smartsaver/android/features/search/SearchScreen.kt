@@ -991,14 +991,18 @@ private fun UnifiedProductCardItem(
 ) {
     val scheme = MaterialTheme.colorScheme
     val colors = SmartSaverTheme.colors
-    val bestOffer = card.offers.firstOrNull { it.offer.inStock }?.offer
-    val worstOffer = card.offers.lastOrNull { it.offer.inStock }?.offer
+    val displayOffers = sortCardOffers(card.offers, storeContexts)
+    val inStockOffers = displayOffers.filter { it.offer.inStock }
+    val bestOffer = inStockOffers.firstOrNull()?.offer
+    val worstOffer = inStockOffers.lastOrNull()?.offer
     val spreadPaise = if (bestOffer != null && worstOffer != null) {
         (worstOffer.pricePaise - bestOffer.pricePaise).coerceAtLeast(0L)
     } else {
         0L
     }
-    val imageUrl = card.offers.firstNotNullOfOrNull { it.offer.imageUrl?.takeIf(String::isNotBlank) }
+    val allSamePrice = inStockOffers.size > 1 && spreadPaise == 0L
+    val offerBadges = resolveCardOfferBadges(displayOffers, storeContexts)
+    val imageUrl = displayOffers.firstNotNullOfOrNull { it.offer.imageUrl?.takeIf(String::isNotBlank) }
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -1087,6 +1091,12 @@ private fun UnifiedProductCardItem(
                             text = "Save up to ${PricingFormatter.formatInr(spreadPaise)} across stores",
                             icon = Icons.Rounded.Savings,
                         )
+                    } else if (allSamePrice) {
+                        StatusPill(
+                            text = "Same price",
+                            containerColor = colors.infoBg,
+                            contentColor = colors.infoText,
+                        )
                     }
                 }
             }
@@ -1094,20 +1104,20 @@ private fun UnifiedProductCardItem(
             HorizontalDivider(color = scheme.outlineVariant)
 
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                card.offers.forEachIndexed { index, unifiedOffer ->
+                displayOffers.forEach { unifiedOffer ->
                     val offer = unifiedOffer.offer
-                    val isBest = index == 0 && offer.inStock
-                    val eta = storeContexts[offer.platformId]?.etaMinutes
-                        ?: StoreCatalog.metadata(offer.platformId).defaultEtaMinutes
+                    val badge = offerBadges[offer.platformId]
+                    val isHighlighted = badge != null || (inStockOffers.size == 1 && offer.inStock)
+                    val eta = resolveOfferEtaMinutes(offer.platformId, storeContexts)
 
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .background(
-                                color = if (isBest) colors.savingsBg else Color.Transparent,
+                                color = if (isHighlighted) colors.savingsBg else Color.Transparent,
                                 shape = RoundedCornerShape(12.dp),
                             )
-                            .padding(horizontal = 12.dp, vertical = if (isBest) 8.dp else 5.dp),
+                            .padding(horizontal = 12.dp, vertical = if (isHighlighted) 8.dp else 5.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
@@ -1144,9 +1154,9 @@ private fun UnifiedProductCardItem(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                if (isBest && card.offers.count { it.offer.inStock } > 1) {
+                                if (badge != null) {
                                     Text(
-                                        text = "Lowest",
+                                        text = badge.label,
                                         style = MaterialTheme.typography.labelSmall,
                                         color = colors.savingsText,
                                         maxLines = 1,
@@ -1167,7 +1177,7 @@ private fun UnifiedProductCardItem(
                                     text = PricingFormatter.formatInr(offer.pricePaise),
                                     style = MaterialTheme.typography.titleMedium.tabularNums(),
                                     fontWeight = FontWeight.SemiBold,
-                                    color = if (isBest) colors.savingsText else scheme.onSurface,
+                                    color = if (isHighlighted) colors.savingsText else scheme.onSurface,
                                     maxLines = 1,
                                     softWrap = false,
                                 )

@@ -405,4 +405,108 @@ class SearchViewModelTest {
         assertEquals(totalRaw, vm.uiState.value.cards.size)
         assertTrue(vm.uiState.value.filters.isDefault)
     }
+
+    @Test
+    fun tieBreakingSortsByEtaThenPlatformIdAndBadgesFastestOrAllLowest() {
+        fun offer(
+            platformId: PlatformId,
+            pricePaise: Long,
+            inStock: Boolean = true,
+        ) = UnifiedProductOffer(
+            offer = StoreOffer(
+                platformId = platformId,
+                catalogId = "${platformId.wireName}-1",
+                title = "Amul A2 Buffalo Milk",
+                packText = "500 ml",
+                pricePaise = pricePaise,
+                mrpPaise = pricePaise,
+                inStock = inStock,
+                cartHandle = ProviderCartHandle.Simple("${platformId.wireName}-1"),
+            ),
+            matchType = MatchType.EXACT,
+        )
+
+        val contexts = mapOf(
+            PlatformId.INSTAMART to StoreContext(PlatformId.INSTAMART, "addr", etaMinutes = 14),
+            PlatformId.ZEPTO to StoreContext(PlatformId.ZEPTO, "addr", etaMinutes = 11),
+            PlatformId.BBNOW to StoreContext(PlatformId.BBNOW, "addr", etaMinutes = 17),
+            PlatformId.BLINKIT to StoreContext(PlatformId.BLINKIT, "addr", etaMinutes = 8),
+        )
+
+        // All in-stock stores same price -> sorted fastest ETA first, single Fastest badge
+        val allSameCard = UnifiedProductCard(
+            displayTitle = "Amul A2 Buffalo Milk",
+            packSummary = "500 ml",
+            offers = listOf(
+                offer(PlatformId.INSTAMART, 4_300L),
+                offer(PlatformId.BBNOW, 4_300L),
+                offer(PlatformId.ZEPTO, 4_300L),
+                offer(PlatformId.BLINKIT, 4_300L),
+            ),
+        )
+        val rankedAllSame = rankAndDedupeCards(listOf(allSameCard), "milk", contexts).single()
+        assertEquals(
+            listOf(PlatformId.BLINKIT, PlatformId.ZEPTO, PlatformId.INSTAMART, PlatformId.BBNOW),
+            rankedAllSame.offers.map { it.offer.platformId },
+        )
+        assertEquals(
+            mapOf(PlatformId.BLINKIT to OfferHighlightBadge.FASTEST),
+            resolveCardOfferBadges(rankedAllSame.offers, contexts),
+        )
+
+        // Equal ETA tie-breaks deterministically by platformId wireName
+        val sameEtaContexts = mapOf(
+            PlatformId.ZEPTO to StoreContext(PlatformId.ZEPTO, "addr", etaMinutes = 10),
+            PlatformId.BLINKIT to StoreContext(PlatformId.BLINKIT, "addr", etaMinutes = 10),
+        )
+        val sameEtaCard = UnifiedProductCard(
+            displayTitle = "Amul Taaza",
+            packSummary = "500 ml",
+            offers = listOf(offer(PlatformId.ZEPTO, 2_800L), offer(PlatformId.BLINKIT, 2_800L)),
+        )
+        val rankedSameEta = rankAndDedupeCards(listOf(sameEtaCard), "milk", sameEtaContexts).single()
+        assertEquals(
+            listOf(PlatformId.BLINKIT, PlatformId.ZEPTO),
+            rankedSameEta.offers.map { it.offer.platformId },
+        )
+        assertEquals(
+            mapOf(PlatformId.BLINKIT to OfferHighlightBadge.FASTEST),
+            resolveCardOfferBadges(rankedSameEta.offers, sameEtaContexts),
+        )
+
+        // Subset tied for lowest (spread > 0) -> fastest cheapest first, ALL tied cheapest get Lowest badge
+        val subsetTieCard = UnifiedProductCard(
+            displayTitle = "Amul Gold",
+            packSummary = "500 ml",
+            offers = listOf(
+                offer(PlatformId.INSTAMART, 3_600L),
+                offer(PlatformId.BBNOW, 3_300L),
+                offer(PlatformId.ZEPTO, 3_300L),
+                offer(PlatformId.BLINKIT, 2_900L, inStock = false),
+            ),
+        )
+        val rankedSubset = rankAndDedupeCards(listOf(subsetTieCard), "milk", contexts).single()
+        assertEquals(
+            listOf(PlatformId.ZEPTO, PlatformId.BBNOW, PlatformId.INSTAMART, PlatformId.BLINKIT),
+            rankedSubset.offers.map { it.offer.platformId },
+        )
+        assertEquals(
+            mapOf(
+                PlatformId.ZEPTO to OfferHighlightBadge.LOWEST,
+                PlatformId.BBNOW to OfferHighlightBadge.LOWEST,
+            ),
+            resolveCardOfferBadges(rankedSubset.offers, contexts),
+        )
+
+        // Single in-stock store -> no Lowest or Fastest badge
+        val singleInStockCard = UnifiedProductCard(
+            displayTitle = "Farm Eggs",
+            packSummary = "6 pc",
+            offers = listOf(
+                offer(PlatformId.BLINKIT, 5_000L, inStock = true),
+                offer(PlatformId.ZEPTO, 4_800L, inStock = false),
+            ),
+        )
+        assertTrue(resolveCardOfferBadges(singleInStockCard.offers, contexts).isEmpty())
+    }
 }

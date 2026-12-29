@@ -1,6 +1,7 @@
 package com.smartsaver.android.features.search
 
 import com.smartsaver.android.data.DemoCatalogData
+import com.smartsaver.android.data.StoreCatalog
 import com.smartsaver.core.connectors.DeliveryPin
 import com.smartsaver.core.connectors.StoreContext
 import com.smartsaver.core.domain.MatchFreshness
@@ -125,11 +126,12 @@ class SearchViewModel(
                 )
             }
 
+            val storeContexts = storeContextsProvider()
             val useCase = searchUseCaseFactory(_uiState.value.demoMode)
             useCase.search(
                 query = query,
                 pin = pinProvider(),
-                storeContexts = storeContextsProvider(),
+                storeContexts = storeContexts,
                 sessionGenerations = sessionGenerationsProvider(),
             ).collect { searchState ->
                 if (!searchState.isComplete) {
@@ -144,7 +146,7 @@ class SearchViewModel(
                     return@collect
                 }
 
-                val rankedCards = rankAndDedupeCards(searchState.clusters, query)
+                val rankedCards = rankAndDedupeCards(searchState.clusters, query, storeContexts)
                 _uiState.update { state ->
                     val visibleCards = applySearchFiltersAndSort(rankedCards, state.filters)
                     state.copy(
@@ -163,9 +165,51 @@ class SearchViewModel(
     }
 }
 
+enum class OfferHighlightBadge(val label: String) {
+    LOWEST("Lowest"),
+    FASTEST("Fastest"),
+}
+
+internal fun resolveOfferEtaMinutes(
+    platformId: PlatformId,
+    storeContexts: Map<PlatformId, StoreContext>,
+): Int = storeContexts[platformId]?.etaMinutes
+    ?: StoreCatalog.metadata(platformId).defaultEtaMinutes
+
+internal fun sortCardOffers(
+    offers: List<UnifiedProductOffer>,
+    storeContexts: Map<PlatformId, StoreContext> = emptyMap(),
+): List<UnifiedProductOffer> = offers.sortedWith(
+    compareBy<UnifiedProductOffer>(
+        { !it.offer.inStock },
+        { it.offer.pricePaise },
+        { resolveOfferEtaMinutes(it.offer.platformId, storeContexts) },
+        { it.offer.platformId.wireName },
+    ),
+)
+
+internal fun resolveCardOfferBadges(
+    offers: List<UnifiedProductOffer>,
+    storeContexts: Map<PlatformId, StoreContext> = emptyMap(),
+): Map<PlatformId, OfferHighlightBadge> {
+    val sortedInStock = sortCardOffers(offers, storeContexts).filter { it.offer.inStock }
+    if (sortedInStock.size <= 1) return emptyMap()
+
+    val minPrice = sortedInStock.first().offer.pricePaise
+    val maxPrice = sortedInStock.last().offer.pricePaise
+    return if (minPrice == maxPrice) {
+        mapOf(sortedInStock.first().offer.platformId to OfferHighlightBadge.FASTEST)
+    } else {
+        sortedInStock
+            .filter { it.offer.pricePaise == minPrice }
+            .associate { it.offer.platformId to OfferHighlightBadge.LOWEST }
+    }
+}
+
 internal fun rankAndDedupeCards(
     cards: List<UnifiedProductCard>,
     query: String,
+    storeContexts: Map<PlatformId, StoreContext> = emptyMap(),
 ): List<UnifiedProductCard> {
     val queryTokens = query
         .lowercase()
@@ -174,24 +218,21 @@ internal fun rankAndDedupeCards(
         .filter { it.length >= 2 }
 
     val deduped = cards.mapNotNull { card ->
-        val bestByStore = card.offers
-            .groupBy { it.offer.platformId }
-            .values
-            .map { storeOffers ->
-                storeOffers.minWith(
-                    compareBy<UnifiedProductOffer>(
-                        { !it.offer.inStock },
-                        { it.matchType != MatchType.EXACT },
-                        { it.offer.pricePaise },
-                    ),
-                )
-            }
-            .sortedWith(
-                compareBy<UnifiedProductOffer>(
-                    { !it.offer.inStock },
-                    { it.offer.pricePaise },
-                ),
-            )
+        val bestByStore = sortCardOffers(
+            offers = card.offers
+                .groupBy { it.offer.platformId }
+                .values
+                .map { storeOffers ->
+                    storeOffers.minWith(
+                        compareBy<UnifiedProductOffer>(
+                            { !it.offer.inStock },
+                            { it.matchType != MatchType.EXACT },
+                            { it.offer.pricePaise },
+                        ),
+                    )
+                },
+            storeContexts = storeContexts,
+        )
         if (bestByStore.isEmpty()) {
             null
         } else {
