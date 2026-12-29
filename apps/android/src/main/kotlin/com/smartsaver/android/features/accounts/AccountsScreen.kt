@@ -1,13 +1,19 @@
 package com.smartsaver.android.features.accounts
 
+import android.Manifest
 import android.annotation.SuppressLint
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
+import android.os.Message
 import android.webkit.CookieManager
+import android.webkit.GeolocationPermissions
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.core.content.ContextCompat
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -73,7 +79,12 @@ import com.smartsaver.android.ui.components.StoreChip
 import com.smartsaver.android.ui.theme.AppThemeMode
 import com.smartsaver.android.ui.theme.BotanicalMonoStyle
 import com.smartsaver.android.ui.theme.SmartSaverTheme
+import com.smartsaver.core.connectors.DeliveryPin
 import com.smartsaver.core.model.PlatformId
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -224,7 +235,7 @@ fun AccountsScreen(
                     )
                 }
                 Text(
-                    text = "Your login stays on your phone. SmartSaver opens ${meta.displayName} directly in a local WebView so cookies stay isolated on-device and are never uploaded.",
+                    text = "Your login stays on your phone. SmartSaver opens ${meta.displayName} directly in a local WebView so cookies stay isolated on-device and are never uploaded. If the site asks you to install its app, tap \"Continue on web\" instead.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = scheme.onSurfaceVariant,
                 )
@@ -629,6 +640,7 @@ fun FullScreenStoreSignInOverlay(
     platformId: PlatformId,
     displayName: String,
     loginUrl: String,
+    selectedPin: DeliveryPin? = null,
     onDismiss: () -> Unit,
     onConfirmSignedIn: () -> Unit,
 ) {
@@ -708,6 +720,7 @@ fun FullScreenStoreSignInOverlay(
             SignInWebViewBox(
                 platformId = platformId,
                 url = loginUrl,
+                selectedPin = selectedPin,
                 onProgressChanged = { progress -> loadProgress = progress },
                 onWebViewReady = { wv -> webViewRef = wv },
                 modifier = Modifier
@@ -744,6 +757,7 @@ fun FullScreenStoreSignInOverlay(
 private fun SignInWebViewBox(
     platformId: PlatformId,
     url: String,
+    selectedPin: DeliveryPin? = null,
     onProgressChanged: (Int) -> Unit = {},
     onWebViewReady: (WebView?) -> Unit = {},
     modifier: Modifier = Modifier,
@@ -759,6 +773,8 @@ private fun SignInWebViewBox(
             WebView(context).apply {
                 settings.javaScriptEnabled = true
                 settings.domStorageEnabled = true
+                @Suppress("DEPRECATION")
+                settings.databaseEnabled = true
                 settings.useWideViewPort = true
                 settings.loadWithOverviewMode = true
                 settings.loadsImagesAutomatically = true
@@ -768,12 +784,19 @@ private fun SignInWebViewBox(
                 settings.builtInZoomControls = false
                 settings.displayZoomControls = false
                 settings.mediaPlaybackRequiresUserGesture = true
-                settings.javaScriptCanOpenWindowsAutomatically = false
+                settings.javaScriptCanOpenWindowsAutomatically = true
+                settings.setSupportMultipleWindows(true)
                 settings.cacheMode = WebSettings.LOAD_DEFAULT
                 settings.allowFileAccess = false
                 settings.allowContentAccess = false
-                settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                settings.setSupportMultipleWindows(false)
+                // Passive HTTP image URLs (e.g. storefront category tiles) must load over HTTPS pages;
+                // compatibility mode blocks insecure active scripts/XHR while allowing passive images.
+                settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                settings.setGeolocationEnabled(true)
+                settings.offscreenPreRaster = true
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, true)
+                }
                 settings.userAgentString = settings.userAgentString
                     .replace("; wv", "")
                     .replace("Version/4.0 ", "")
@@ -781,12 +804,7 @@ private fun SignInWebViewBox(
                 CookieManager.getInstance().setAcceptCookie(true)
                 CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
 
-                webChromeClient = object : WebChromeClient() {
-                    override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                        onProgressChanged(newProgress.coerceIn(0, 100))
-                    }
-                }
-                webViewClient = object : WebViewClient() {
+                val pageClient = object : WebViewClient() {
                     override fun shouldOverrideUrlLoading(
                         view: WebView?,
                         request: WebResourceRequest?,
@@ -807,7 +825,9 @@ private fun SignInWebViewBox(
 
                     override fun onPageFinished(view: WebView?, url: String?) {
                         CookieManager.getInstance().flush()
-                        if (platformId == PlatformId.BLINKIT && !healedCorruptCart && view != null) {
+                        if (platformId == PlatformId.BLINKIT && !healedCorruptCart && view != null &&
+                            url?.startsWith("https://") == true
+                        ) {
                             view.evaluateJavascript(HEAL_CORRUPT_BLINKIT_CART_JS) { result ->
                                 if (result == "\"HEALED\"") {
                                     healedCorruptCart = true
@@ -817,8 +837,64 @@ private fun SignInWebViewBox(
                         }
                     }
                 }
+
+                webViewClient = pageClient
+                webChromeClient = object : WebChromeClient() {
+                    override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                        onProgressChanged(newProgress.coerceIn(0, 100))
+                    }
+
+                    override fun onGeolocationPermissionsShowPrompt(
+                        origin: String?,
+                        callback: GeolocationPermissions.Callback?,
+                    ) {
+                        val originHost = origin?.let { Uri.parse(it).host?.lowercase() }.orEmpty()
+                        val allowed = allowedHosts.isEmpty() || allowedHosts.any { originHost == it || originHost.endsWith(".$it") }
+                        val hasLocationPermission =
+                            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+                                ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                        callback?.invoke(origin, allowed && hasLocationPermission, false)
+                    }
+
+                    override fun onCreateWindow(
+                        view: WebView?,
+                        isDialog: Boolean,
+                        isUserGesture: Boolean,
+                        resultMsg: Message?,
+                    ): Boolean {
+                        val host = view ?: return false
+                        val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+                        val popupWebView = WebView(host.context).apply {
+                            webViewClient = object : WebViewClient() {
+                                override fun shouldOverrideUrlLoading(
+                                    popup: WebView,
+                                    request: WebResourceRequest,
+                                ): Boolean {
+                                    if (!pageClient.shouldOverrideUrlLoading(host, request)) {
+                                        host.loadUrl(request.url.toString())
+                                    }
+                                    popup.post { popup.destroy() }
+                                    return true
+                                }
+                            }
+                        }
+                        transport.webView = popupWebView
+                        resultMsg.sendToTarget()
+                        return true
+                    }
+                }
                 onWebViewReady(this)
-                loadUrl(url)
+                if (platformId == PlatformId.BLINKIT) {
+                    loadDataWithBaseURL(
+                        url,
+                        buildBlinkitPreloadHtml(selectedPin, url),
+                        "text/html",
+                        "utf-8",
+                        null,
+                    )
+                } else {
+                    loadUrl(url)
+                }
             }
         },
         onRelease = { webView ->
@@ -828,6 +904,156 @@ private fun SignInWebViewBox(
         },
     )
 }
+
+internal fun buildBlinkitLocationJson(pin: DeliveryPin): String {
+    val locality = pin.label.ifBlank { pin.formattedAddress }
+    val root = buildJsonObject {
+        put(
+            "coords",
+            buildJsonObject {
+                put("isDefault", false)
+                put("lat", pin.lat)
+                put("lon", pin.lng)
+                put("locality", locality)
+                put("id", 0)
+                put("isTopCity", false)
+                put("cityName", pin.city)
+                put("landmark", pin.formattedAddress.ifBlank { locality })
+                put("addressId", JsonNull)
+            },
+        )
+    }
+    return root.toString()
+}
+
+internal fun buildBlinkitPreloadHtml(
+    pin: DeliveryPin?,
+    targetUrl: String,
+): String {
+    val targetLiteral = quoteForInlineScript(targetUrl)
+    val locationStatement = pin?.let {
+        val locationLiteral = quoteForInlineScript(buildBlinkitLocationJson(it))
+        "localStorage.setItem('location', $locationLiteral);"
+    }.orEmpty()
+    val locationNote = if (pin != null) {
+        val label = escapeHtml(pin.label.ifBlank { pin.formattedAddress }.ifBlank { "Selected pin" })
+        "Your delivery location (<strong>$label</strong>) is set on-device before opening the store."
+    } else {
+        "Choose your delivery location after the store opens."
+    }
+    return """
+        <!doctype html>
+        <html>
+        <head>
+          <meta charset="utf-8"/>
+          <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no"/>
+          <title>Opening Blinkit</title>
+          <style>
+            * { box-sizing: border-box; margin: 0; padding: 0; }
+            body {
+              background: #F4F7F4;
+              color: #16221A;
+              font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+              min-height: 100vh;
+              display: flex;
+              flex-direction: column;
+              align-items: center;
+              justify-content: center;
+              padding: 24px 18px 32px;
+            }
+            .title {
+              font-size: 22px;
+              font-weight: 700;
+              margin-bottom: 20px;
+              letter-spacing: -0.3px;
+            }
+            .card {
+              background: #FFFFFF;
+              border: 1px solid #DCE5DD;
+              border-radius: 20px;
+              padding: 18px;
+              width: 100%;
+              max-width: 390px;
+              display: flex;
+              flex-direction: column;
+              gap: 12px;
+            }
+            .tip {
+              background: #E8F5EC;
+              border: 1px solid #B7DEC2;
+              border-radius: 14px;
+              padding: 14px;
+            }
+            .tip-title {
+              font-size: 14px;
+              font-weight: 600;
+              color: #0F5E36;
+              margin-bottom: 4px;
+            }
+            .tip-body {
+              font-size: 13px;
+              color: #355040;
+              line-height: 1.45;
+            }
+            .btn {
+              margin-top: 20px;
+              width: 100%;
+              max-width: 390px;
+              padding: 15px;
+              background: #0B8A44;
+              color: #FFFFFF;
+              border: none;
+              border-radius: 14px;
+              font-size: 15px;
+              font-weight: 700;
+              cursor: pointer;
+            }
+          </style>
+          <script>
+            try {
+              localStorage.removeItem('cart');
+              $locationStatement
+            } catch (e) {}
+            function proceed() {
+              try {
+                localStorage.removeItem('cart');
+                $locationStatement
+              } catch (e) {}
+              window.location.replace($targetLiteral);
+            }
+          </script>
+        </head>
+        <body>
+          <div class="title">Opening Blinkit</div>
+          <div class="card">
+            <div class="tip">
+              <div class="tip-title">Continue on web if asked</div>
+              <div class="tip-body">If Blinkit prompts you to install the app, tap "Continue on web" instead.</div>
+            </div>
+            <div class="tip">
+              <div class="tip-title">On-device location ready</div>
+              <div class="tip-body">$locationNote</div>
+            </div>
+          </div>
+          <button class="btn" type="button" onclick="proceed()">Continue to Blinkit</button>
+        </body>
+        </html>
+    """.trimIndent()
+}
+
+private fun quoteForInlineScript(raw: String): String =
+    JsonPrimitive(raw).toString()
+        .replace("<", "\\u003c")
+        .replace(">", "\\u003e")
+        .replace("\u2028", "\\u2028")
+        .replace("\u2029", "\\u2029")
+
+private fun escapeHtml(raw: String): String = raw
+    .replace("&", "&amp;")
+    .replace("<", "&lt;")
+    .replace(">", "&gt;")
+    .replace("\"", "&quot;")
+    .replace("'", "&#39;")
 
 private const val HEAL_CORRUPT_BLINKIT_CART_JS = """
 (function() {

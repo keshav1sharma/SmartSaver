@@ -480,6 +480,7 @@ private fun SmartSaverRoot(
                 platformId = platformId,
                 displayName = meta.displayName,
                 loginUrl = meta.loginUrl,
+                selectedPin = pinState.selectedPin,
                 onDismiss = accountsViewModel::dismissSignInSheet,
                 onConfirmSignedIn = {
                     CookieManager.getInstance().flush()
