@@ -26,3 +26,40 @@ Repository rules for humans and automated coding agents working in SmartSaver.
 - `make mobile-test`: run shared-core unit tests
 - `make android-build`: build Android debug APK
 - `make check`: run all applicable repository checks
+
+## Android Wireless Debugging (ADB)
+
+When asked to connect to a user's Android device over wireless debugging and install/debug SmartSaver:
+
+1. **Check existing connection & mDNS discovery:**
+   ```bash
+   adb devices -l
+   adb mdns services
+   ```
+2. **Reconnect if already paired on the host:**
+   ```bash
+   adb connect <PHONE_IP>:<CONNECT_PORT>
+   ```
+3. **Pair again if needed:**
+   - On the phone: **Settings → Developer options → Wireless debugging → Pair device with pairing code**.
+   - On the host (`PAIR_PORT` and `CONNECT_PORT` are different — read `CONNECT_PORT` from the main Wireless debugging screen):
+     ```bash
+     adb pair <PHONE_IP>:<PAIR_PORT> <6_DIGIT_CODE>
+     adb connect <PHONE_IP>:<CONNECT_PORT>
+     ```
+4. **Build, push, and install the debug APK:**
+   ```bash
+   ./gradlew :apps:android:assembleDebug
+   adb push apps/android/build/outputs/apk/debug/android-debug.apk /data/local/tmp/smartsaver.apk
+   adb shell "pm install -r /data/local/tmp/smartsaver.apk"
+   ```
+   - Note: some devices wait on an on-screen **Install** confirmation dialog during `pm install -r`. Prompt the user to tap **Install** (or inspect UI bounds via `uiautomator dump` and tap with `adb shell input tap <x> <y>`).
+5. **Launch & debug:**
+   ```bash
+   adb shell "am start -n com.smartsaver.android.debug/com.smartsaver.android.MainActivity"
+   adb shell "screencap -p /sdcard/screen.png" && adb pull /sdcard/screen.png ./screen.png
+   adb shell "uiautomator dump /sdcard/ui.xml && cat /sdcard/ui.xml"
+   adb logcat -c && adb logcat -d
+   ```
+   - When pointing the app at a local backend over Wi-Fi, use `http://<HOST_LAN_IP>:8000` (with the backend started on `--host 0.0.0.0 --port 8000`).
+
