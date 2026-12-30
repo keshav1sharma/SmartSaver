@@ -75,6 +75,9 @@ class StoreLoginScriptsTest {
         assertTrue(bbSubmitPhone.contains("#input_mobile_num"))
         assertTrue(bbSubmitPhone.contains("#input_mob_no"))
         assertTrue(bbSubmitPhone.contains("ACTIVATING_INPUT"))
+        assertTrue(bbSubmitPhone.contains("DISMISSING_MODAL"))
+        assertTrue(bbSubmitPhone.contains("WAIT_RECAPTCHA"))
+        assertTrue(bbSubmitPhone.contains("grecaptcha.enterprise.execute"))
 
         val blinkitSubmitOtp = StoreLoginScripts.submitOtpJs(PlatformId.BLINKIT, "5954")
         assertTrue(blinkitSubmitOtp.contains("ALREADY_SIGNED_IN"))

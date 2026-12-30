@@ -752,6 +752,7 @@ object StoreLoginScripts {
               || findVisibleButtonByText('CONTINUE ON WEB');
             if (dismissApp) {
               dismissApp.click();
+              return 'DISMISSING_MODAL';
             }
             var realInput = firstAccessibleInput('#input_mob_no');
             if (!realInput) {
@@ -775,6 +776,20 @@ object StoreLoginScripts {
             if (!btn) return 'NO_BUTTON';
             if (btn.disabled || btn.getAttribute('aria-disabled') === 'true') {
               return 'WAIT_ENABLE';
+            }
+            // BigBasket's sendOtp() calls grecaptcha.enterprise.execute() synchronously without guarding;
+            // clicking before reCAPTCHA finishes loading throws TypeError and silently drops the OTP request.
+            var hasRecaptchaReady = !!(
+              window.grecaptcha &&
+              window.grecaptcha.enterprise &&
+              typeof window.grecaptcha.enterprise.execute === 'function'
+            );
+            var hasRecaptchaExpected = !!document.querySelector('script[src*="recaptcha"]')
+              || !!document.querySelector('iframe[src*="recaptcha"]')
+              || typeof window.grecaptcha !== 'undefined'
+              || ((document.body && document.body.innerText) ? document.body.innerText.toLowerCase().indexOf('recaptcha') !== -1 : false);
+            if (hasRecaptchaExpected && !hasRecaptchaReady) {
+              return 'WAIT_RECAPTCHA';
             }
             btn.click();
             emitBridge('phone_submitted', 'bbnow');

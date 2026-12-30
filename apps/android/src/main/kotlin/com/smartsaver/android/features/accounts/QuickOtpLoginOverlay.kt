@@ -216,7 +216,8 @@ fun QuickOtpLoginOverlay(
 
         scope.launch {
             var submitted = false
-            val submitDeadline = System.currentTimeMillis() + 8_000L
+            val submitBudgetMs = if (platformId == PlatformId.BBNOW) 16_000L else 8_000L
+            val submitDeadline = System.currentTimeMillis() + submitBudgetMs
             while (System.currentTimeMillis() < submitDeadline && !submitted && !completed) {
                 val res = evalJsString(wv, StoreLoginScripts.submitPhoneJs(platformId, cleanPhone))
                 when {
