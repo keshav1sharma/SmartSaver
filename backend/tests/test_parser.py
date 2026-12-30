@@ -121,3 +121,97 @@ def test_exclusive_identity_conflict_matrix() -> None:
         parse_sku("Cadbury Dairy Milk Chocolate 50 g"),
     )
     assert choc_match.compatible is True
+
+
+def test_real_world_hardened_conflict_guards_and_sub_brands() -> None:
+    # Detergent physical form: powder vs liquid/gel
+    detergent_res = compare_parsed_skus(
+        parse_sku("Ariel Top Load Detergent Powder", "2 kg", "Ariel"),
+        parse_sku("Ariel Power Gel Liquid Detergent Top Load", "2 kg", "Ariel"),
+    )
+    assert detergent_res.compatible is False
+    assert detergent_res.rejection_reason == "conflict:detergent_form"
+
+    # Battery size (AA vs AAA) and chemistry (Lithium vs Alkaline)
+    aa_vs_aaa = compare_parsed_skus(
+        parse_sku("Nippo Thor Digi AA Alkaline Battery", "4 pcs", "Nippo"),
+        parse_sku("Nippo Alkaline Thor AAA Battery 1.5 Volts", "4 units", "Nippo"),
+    )
+    assert aa_vs_aaa.compatible is False
+    assert aa_vs_aaa.rejection_reason == "conflict:battery_size"
+
+    lithium_vs_alk = compare_parsed_skus(
+        parse_sku("Eveready Ultima Lithium AAA Battery", "2 pcs", "Eveready"),
+        parse_sku("Eveready Ultima Alkaline AAA Battery", "2 pieces", "Eveready"),
+    )
+    assert lithium_vs_alk.compatible is False
+    assert lithium_vs_alk.rejection_reason == "conflict:battery_chem"
+
+    # Multi-item combo vs single SKU (promo suffixes like "+ 100g Free" must still match)
+    combo_res = compare_parsed_skus(
+        parse_sku("Fortune Sugar", "1 kg", "Fortune"),
+        parse_sku("Fortune Sugar 1 kg + Tata Sampann Iodized Salt 1 kg", "1 Combo", "Fortune"),
+    )
+    assert combo_res.compatible is False
+    assert combo_res.rejection_reason == "conflict:pack_bundle"
+
+    redbull_combo = compare_parsed_skus(
+        parse_sku("Red Bull Energy Drink Sugar Free", "250 ml", "Red Bull"),
+        parse_sku("Red Bull Drink (250 ml) + Drink (Sugar Free) - 250 ml", "250 ml + 250 ml"),
+    )
+    assert redbull_combo.compatible is False
+    assert redbull_combo.rejection_reason == "conflict:pack_bundle"
+
+    # Fresh cooking cream vs full-cream milk
+    cream_vs_milk = compare_parsed_skus(
+        parse_sku("Amul Gold Homogenised Standardised Full Cream Milk", "1 ltr", "Amul"),
+        parse_sku("Amul Fresh Cream", "1 L Carton", "Amul"),
+    )
+    assert cream_vs_milk.compatible is False
+    assert cream_vs_milk.rejection_reason == "conflict:dairy_form"
+
+    # Diaper exact count and explicit size guards (no +/-10% shrinkflation on count)
+    diaper_count = compare_parsed_skus(
+        parse_sku("Huggies Natural Soft Premium Baby Diaper", "70 pcs", "Huggies"),
+        parse_sku("Huggies Natural Soft Premium Baby Diaper", "76 Pieces", "Huggies"),
+    )
+    assert diaper_count.compatible is False
+    assert diaper_count.rejection_reason == "quantity_mismatch"
+
+    diaper_size = compare_parsed_skus(
+        parse_sku("Teddyy Baby Pant Style Diaper | L | 62 pcs", "62 pcs", "Teddyy"),
+        parse_sku("Teddyy Easy Pant Diaper (M, 7-12 Kg, 62 Pieces)", "62 Pieces", "Teddyy"),
+    )
+    assert diaper_size.compatible is False
+    assert diaper_size.rejection_reason == "conflict:wearable_size"
+
+    # Sub-brand prefix compatibility recovers real cross-store brand formatting differences
+    sub_brand_matches = [
+        (
+            parse_sku("Nivea Men Active Clean Shower Gel", "500 ml", "Nivea"),
+            parse_sku("Nivea Men Active Clean 3 in 1 Shower Gel", "500 ml", "Nivea Men"),
+        ),
+        (
+            parse_sku("Parle-G Original Gluco Biscuit", "800 g", "Parle-G"),
+            parse_sku("Parle Original Gluco Biscuits", "800 g Pouch", "Parle"),
+        ),
+        (
+            parse_sku("24 Mantra Organic Whole Wheat Atta", "5 kg", "24 Mantra"),
+            parse_sku("24 Mantra Organic Whole Wheat Atta", "5 kg Pouch", "24 Mantra Organic"),
+        ),
+        (
+            parse_sku("Cadbury Fuse Chocolate Bar", "23 g", "Cadbury Fuse"),
+            parse_sku("Cadbury Fuse Chocolate Bar", "23 g", "Cadbury"),
+        ),
+    ]
+    for a, b in sub_brand_matches:
+        res = compare_parsed_skus(a, b)
+        assert res.compatible is True, f"Expected sub-brand match for {a} vs {b}: {res}"
+
+    # Distinct brands remain blocked
+    distinct_brand = compare_parsed_skus(
+        parse_sku("Mother Dairy Processed Cheese Block", "200 g", "Mother Dairy"),
+        parse_sku("Amul Processed Cheese Block", "200 g", "Amul"),
+    )
+    assert distinct_brand.compatible is False
+    assert distinct_brand.rejection_reason == "brand_mismatch"

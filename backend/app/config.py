@@ -20,6 +20,12 @@ class Settings(BaseSettings):
     match_judge_provider: str = "noop"
     match_judge_model: str | None = None
     match_rate_limit_per_min: int = 60
+    local_ce_model: str = "Alibaba-NLP/gte-reranker-modernbert-base"
+    local_ce_onnx_file: str = "onnx/model_int8.onnx"
+    local_ce_threshold: float = 0.92
+    local_ce_max_length: int = 128
+    local_ce_num_threads: int = 4
+    local_ce_cache_dir: str | None = None
     openai_api_key: str | None = None
     openai_judge_model: str = "gpt-4.1-nano"
     gemini_api_key: str | None = None

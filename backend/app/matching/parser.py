@@ -236,6 +236,7 @@ class ParsedSKU:
     conflict_tags: dict[str, str]
     is_oil: bool
     pack_summary: str
+    strict_count: bool = False
 
 
 @dataclass(frozen=True)
@@ -394,13 +395,28 @@ def _extract_conflict_tags(text: str) -> dict[str, str]:
         tags["milk_variant"] = "toned"
 
     # Separate UHT / Tetra Pak shelf-stable milk from fresh pouch/packet milk.
-    is_dairy_milk = bool(re.search(r"\b(?:milk|doodh)\b", low)) and not bool(
+    is_cooking_cream = bool(
         re.search(
-            r"\b(?:dairy\s+milk|milk\s+powder|milkshake|milk\s+shake|condensed|"
-            r"evaporated|chocolate|biscuit|cookie|bar|cake|soap|lotion)\b",
+            r"\b(?:fresh|cooking|whipping|heavy|low\s*-?\s*fat|dairy)\s+cream\b",
             low,
         )
+    ) and not bool(re.search(r"\bfull\s*-?\s*cream\s+milk\b", low))
+    is_dairy_milk = (
+        bool(re.search(r"\b(?:milk|doodh)\b", low))
+        and not is_cooking_cream
+        and not bool(
+            re.search(
+                r"\b(?:dairy\s+milk|milk\s+powder|milkshake|milk\s+shake|condensed|"
+                r"evaporated|chocolate|biscuit|cookie|bar|cake|soap|lotion)\b",
+                low,
+            )
+        )
     )
+    if is_cooking_cream:
+        tags["dairy_form"] = "cooking_cream"
+    elif is_dairy_milk:
+        tags["dairy_form"] = "milk"
+
     if re.search(
         r"\b(?:tetra\s*paks?|tetra\s*packs?|tetrapaks?|tetra|uht|aseptic|long\s*-?\s*life)\b",
         low,
@@ -413,6 +429,63 @@ def _extract_conflict_tags(text: str) -> dict[str, str]:
             tags["milk_packaging"] = "tetra_uht"
         else:
             tags["milk_packaging"] = "fresh_pouch"
+
+    # Separate detergent / laundry physical forms (powder vs liquid/gel vs pod vs bar).
+    if re.search(
+        r"\b(?:detergent|matic|laundry|surf\s+excel|ariel|tide|rin|ujala|henko|wheel|ghadi)\b",
+        low,
+    ):
+        if re.search(r"\b(?:liquid|gel)\b", low):
+            tags["detergent_form"] = "liquid"
+        elif re.search(r"\bpowder\b", low):
+            tags["detergent_form"] = "powder"
+        elif re.search(r"\b(?:pods?|capsules?)\b", low):
+            tags["detergent_form"] = "pod"
+        elif re.search(r"\bbar\b", low):
+            tags["detergent_form"] = "bar"
+
+    # Separate battery sizes (AA vs AAA vs coin/9V) and chemistry (alkaline vs lithium vs zinc).
+    if re.search(r"\b(?:batter(?:y|ies)|duracell|eveready|nippo|energizer)\b", low):
+        if re.search(r"\baaa\b", low):
+            tags["battery_size"] = "aaa"
+        elif re.search(r"\baa\b", low):
+            tags["battery_size"] = "aa"
+        elif re.search(r"\blr\s*44\b", low):
+            tags["battery_size"] = "lr44"
+        elif re.search(r"\bcr\s*2032\b", low):
+            tags["battery_size"] = "cr2032"
+        elif re.search(r"\b9\s*v\b", low):
+            tags["battery_size"] = "9v"
+
+        if re.search(r"\blithium\b", low):
+            tags["battery_chem"] = "lithium"
+        elif re.search(r"\balkaline\b", low):
+            tags["battery_chem"] = "alkaline"
+        elif re.search(r"\bzinc\s*-?\s*carbon\b", low):
+            tags["battery_chem"] = "zinc_carbon"
+
+    # Separate multi-item combos from single SKUs (run on promo-stripped text).
+    if re.search(
+        r"\bcombo\b|\d+(?:\.\d+)?\s*(?:ml|g|gm|gms|kg|l|ltr)\s*\+\s*\d+(?:\.\d+)?\s*(?:ml|g|gm|gms|kg|l|ltr)",
+        low,
+    ):
+        tags["pack_bundle"] = "combo"
+    else:
+        tags["pack_bundle"] = "single"
+
+    # Separate diaper / sanitary pad sizes when explicitly labeled.
+    if re.search(
+        r"\b(?:diapers?|pampers|huggies|mamy\s*poko|teddyy|sanitary\s+pads?|whisper|stayfree|sofy)\b",
+        low,
+    ):
+        size_match = re.search(
+            r"\b(?:size\s*)?(xxxl|xxl|xl|xs|nb|newborn)\b"
+            r"|(?:[|(,]\s*|\bsize\s+|\bpants?\s+|\bdiapers?\s+)(s|m|l)(?:\s*[|),]|$)",
+            low,
+        )
+        if size_match:
+            raw_sz = (size_match.group(1) or size_match.group(2) or "").strip()
+            tags["wearable_size"] = "nb" if raw_sz == "newborn" else raw_sz
 
     return tags
 
@@ -469,6 +542,14 @@ def parse_sku(
     normalized_name = _normalize_name(clean_title, resolved_brand)
     conflict_tags = _extract_conflict_tags(f"{clean_title} {clean_pack}")
     is_oil = bool(_OIL_KEYWORDS_RE.search(clean_title))
+    strict_count = unit_type == UnitType.pc and bool(
+        re.search(
+            r"\b(?:diapers?|pampers|huggies|mamy\s*poko|teddyy|sanitary\s+pads?|"
+            r"whisper|stayfree|sofy|batter(?:y|ies)|duracell|eveready|nippo|energizer)\b",
+            f"{clean_title} {clean_pack}",
+            re.IGNORECASE,
+        )
+    )
 
     return ParsedSKU(
         brand=resolved_brand,
@@ -483,6 +564,7 @@ def parse_sku(
         conflict_tags=conflict_tags,
         is_oil=is_oil,
         pack_summary=pack_summary,
+        strict_count=strict_count,
     )
 
 
@@ -506,6 +588,9 @@ def _check_quantity_compatibility(
         if a.total_normalized_qty == b.total_normalized_qty:
             return True, "exact", None
 
+        if a.strict_count or b.strict_count:
+            return False, None, "quantity_mismatch"
+
         max_q = max(a.total_normalized_qty, b.total_normalized_qty)
         delta = abs(a.total_normalized_qty - b.total_normalized_qty) / max_q
         if delta <= 0.10:
@@ -526,6 +611,20 @@ def _check_quantity_compatibility(
     return False, None, "unit_mismatch"
 
 
+def _brands_compatible(brand_a: str, brand_b: str) -> bool:
+    if not brand_a or not brand_b or brand_a == brand_b:
+        return True
+    if fuzz.ratio(brand_a, brand_b) >= 85.0:
+        return True
+    toks_a = re.sub(r"[^a-z0-9]+", " ", brand_a).split()
+    toks_b = re.sub(r"[^a-z0-9]+", " ", brand_b).split()
+    if toks_a and toks_b:
+        shorter, longer = (toks_a, toks_b) if len(toks_a) <= len(toks_b) else (toks_b, toks_a)
+        if longer[: len(shorter)] == shorter:
+            return True
+    return False
+
+
 def compare_parsed_skus(
     a: ParsedSKU,
     b: ParsedSKU,
@@ -540,7 +639,7 @@ def compare_parsed_skus(
                 similarity_score=0.0,
             )
 
-    if a.brand and b.brand and a.brand != b.brand and fuzz.ratio(a.brand, b.brand) < 85.0:
+    if not _brands_compatible(a.brand, b.brand):
         return ComparisonResult(
             compatible=False,
             match_type=None,

@@ -118,6 +118,8 @@ def _collect_cold_pairs(
                         catalog_id_b=b.item.catalog_id,
                         title_b=b.item.raw_title,
                         pack_b=b.item.raw_pack_text,
+                        brand_a=a.item.brand or "",
+                        brand_b=b.item.brand or "",
                     )
                 )
     return pairs
@@ -278,7 +280,7 @@ async def background_enrich_cold_pairs(
             if not verdict.is_match:
                 continue
 
-            parsed_a = parse_sku(pair.title_a, pair.pack_a)
+            parsed_a = parse_sku(pair.title_a, pair.pack_a, pair.brand_a or None)
             existing_stmt = select(PlatformSKUMapping).where(
                 or_(
                     tuple_(PlatformSKUMapping.platform_id, PlatformSKUMapping.catalog_id)

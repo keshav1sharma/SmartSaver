@@ -14,6 +14,7 @@ from app.matching.clusterer import (
 from app.matching.providers import (
     DailySpendGuard,
     GeminiMatchJudgeProvider,
+    LocalCrossEncoderJudgeProvider,
     MatchJudgeProvider,
     NoopMatchJudgeProvider,
     OpenAIMatchJudgeProvider,
@@ -41,6 +42,15 @@ def get_match_judge_provider(
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> MatchJudgeProvider:
     provider = settings.match_judge_provider.lower()
+    if provider == "local_ce":
+        return LocalCrossEncoderJudgeProvider(
+            model_id=settings.match_judge_model or settings.local_ce_model,
+            onnx_file=settings.local_ce_onnx_file,
+            threshold=settings.local_ce_threshold,
+            max_length=settings.local_ce_max_length,
+            num_threads=settings.local_ce_num_threads,
+            cache_dir=settings.local_ce_cache_dir,
+        )
     if provider == "openai":
         return OpenAIMatchJudgeProvider(
             api_key=settings.openai_api_key,

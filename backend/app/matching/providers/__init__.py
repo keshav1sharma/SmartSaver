@@ -8,18 +8,32 @@ from app.matching.providers.base import (
     sanitize_title_for_prompt,
 )
 from app.matching.providers.gemini_judge import GeminiMatchJudgeProvider
+from app.matching.providers.local_cross_encoder_judge import (
+    DEFAULT_LOCAL_CE_MODEL,
+    DEFAULT_LOCAL_CE_ONNX_FILE,
+    DEFAULT_LOCAL_CE_THRESHOLD,
+    LocalCrossEncoderJudgeProvider,
+    clear_local_ce_runtime_cache,
+    format_sku_for_cross_encoder,
+)
 from app.matching.providers.noop_judge import NoopMatchJudgeProvider
 from app.matching.providers.openai_judge import OpenAIMatchJudgeProvider
 
 __all__ = [
+    "DEFAULT_LOCAL_CE_MODEL",
+    "DEFAULT_LOCAL_CE_ONNX_FILE",
+    "DEFAULT_LOCAL_CE_THRESHOLD",
     "DailySpendGuard",
     "GeminiMatchJudgeProvider",
     "JudgeCandidatePair",
     "JudgeVerdict",
+    "LocalCrossEncoderJudgeProvider",
     "MatchJudgeProvider",
     "NoopMatchJudgeProvider",
     "OpenAIMatchJudgeProvider",
     "build_judge_prompt",
+    "clear_local_ce_runtime_cache",
+    "format_sku_for_cross_encoder",
     "get_daily_spend_guard",
     "sanitize_title_for_prompt",
 ]
