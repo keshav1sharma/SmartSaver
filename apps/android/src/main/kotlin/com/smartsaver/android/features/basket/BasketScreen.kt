@@ -18,12 +18,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.ShoppingBasket
@@ -51,6 +53,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.smartsaver.android.data.PricingFormatter
@@ -68,16 +71,20 @@ import com.smartsaver.android.ui.components.StoreLogo
 import com.smartsaver.android.ui.components.bouncyClickable
 import com.smartsaver.android.ui.theme.SmartSaverTheme
 import com.smartsaver.android.ui.theme.tabularNums
+import com.smartsaver.core.connectors.StoreContext
+import com.smartsaver.core.domain.BasketItemSpec
 import com.smartsaver.core.model.AppHandoffSupport
 import com.smartsaver.core.model.CartQuote
 import com.smartsaver.core.model.PlatformId
 import com.smartsaver.core.model.QuoteFreshness
+import com.smartsaver.core.model.QuoteStatus
 import com.smartsaver.core.model.SplitCartPlan
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BasketScreen(
     viewModel: BasketViewModel,
+    storeContexts: Map<PlatformId, StoreContext> = emptyMap(),
     onLaunchWebViewCheckout: (CartQuote) -> Unit = {},
     onLaunchNativeCheckout: (CartQuote) -> Unit = {},
     onBrowseGroceries: () -> Unit = {},
@@ -110,8 +117,18 @@ fun BasketScreen(
                             style = MaterialTheme.typography.headlineLarge,
                             color = scheme.onSurface,
                         )
+                        val availableCount = state.availableQuotes.size
+                        val subtitleText = when {
+                            state.items.isEmpty() -> "Add groceries to compare store totals"
+                            state.isComparing && availableCount == 0 ->
+                                "Comparing ${state.totalItemCount} item${if (state.totalItemCount == 1) "" else "s"} across stores…"
+                            availableCount == 0 ->
+                                "No store currently has these items available"
+                            else ->
+                                "${state.totalItemCount} item${if (state.totalItemCount == 1) "" else "s"} compared across $availableCount store${if (availableCount == 1) "" else "s"}"
+                        }
                         Text(
-                            text = "${state.totalItemCount} item${if (state.totalItemCount == 1) "" else "s"} compared across 4 stores",
+                            text = subtitleText,
                             style = MaterialTheme.typography.bodySmall.tabularNums(),
                             color = scheme.onSurfaceVariant,
                         )
@@ -196,8 +213,9 @@ fun BasketScreen(
                     }
                 }
             } else {
-                val highestPayable = state.rankedQuotes.maxOfOrNull { it.netPayablePaise } ?: 0L
-                val bestQuote = state.bestQuote
+                val availableQuotes = state.availableQuotes
+                val highestPayable = availableQuotes.maxOfOrNull { it.netPayablePaise } ?: 0L
+                val bestQuote = availableQuotes.firstOrNull()
 
                 // 1. Celebratory Best Single-Store Winner Hero Card
                 if (bestQuote != null) {
@@ -213,7 +231,11 @@ fun BasketScreen(
 
                 // 2. Smart Split-Cart Bonus Optimizer Card
                 state.splitCartPlan
-                    ?.takeIf { it.savingsVsBestSinglePaise >= 1_000L && it.legs.size == 2 }
+                    ?.takeIf { plan ->
+                        plan.savingsVsBestSinglePaise >= 1_000L &&
+                            plan.legs.size == 2 &&
+                            plan.legs.all { leg -> leg.status != QuoteStatus.UNAVAILABLE && leg.lineItems.isNotEmpty() }
+                    }
                     ?.let { plan ->
                         item(key = "split_plan") {
                             SplitCartRecommendationCard(
@@ -223,12 +245,12 @@ fun BasketScreen(
                         }
                     }
 
-                // 3. Runner-up Ranked Stores
-                val runnerUps = state.rankedQuotes.filter { it.platformId != bestQuote?.platformId }
+                // 3. Runner-up Ranked Stores (only stores with at least one basket item available)
+                val runnerUps = availableQuotes.filter { it.platformId != bestQuote?.platformId }
                 if (runnerUps.isNotEmpty()) {
                     item {
                         Text(
-                            text = "All ${state.rankedQuotes.size} Stores Ranked",
+                            text = "All ${availableQuotes.size} Stores Ranked",
                             style = MaterialTheme.typography.titleMedium,
                             color = scheme.onSurface,
                         )
@@ -280,27 +302,45 @@ fun BasketScreen(
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
-                                    ProductThumbnail(
-                                        imageUrl = thumbUrl,
-                                        contentDescription = item.title,
-                                        size = 48.dp,
-                                        cornerRadius = 12.dp,
-                                        showPlaceholderLabel = false,
-                                    )
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = item.title,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            color = scheme.onSurface,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
+                                    Row(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .clickable { viewModel.openItemDetail(item.catalogId) }
+                                            .padding(vertical = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    ) {
+                                        ProductThumbnail(
+                                            imageUrl = thumbUrl,
+                                            contentDescription = item.title,
+                                            size = 48.dp,
+                                            cornerRadius = 12.dp,
+                                            showPlaceholderLabel = false,
                                         )
-                                        Text(
-                                            text = "${item.packText} · ${PricingFormatter.formatInr(item.unitPricePaise)} each",
-                                            style = MaterialTheme.typography.bodySmall.tabularNums(),
-                                            color = scheme.onSurfaceVariant,
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = item.title,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = scheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            Text(
+                                                text = "${item.packText} · ${PricingFormatter.formatInr(item.unitPricePaise)} each",
+                                                style = MaterialTheme.typography.bodySmall.tabularNums(),
+                                                color = scheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                        Icon(
+                                            imageVector = Icons.Rounded.ChevronRight,
+                                            contentDescription = "View full product details",
+                                            tint = scheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                            modifier = Modifier.size(18.dp),
                                         )
                                     }
                                     QuantityStepper(

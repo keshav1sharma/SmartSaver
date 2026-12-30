@@ -97,6 +97,9 @@ def test_exclusive_identity_conflict_matrix() -> None:
         ("Amul Gold Full Cream Milk 500 ml", "Amul Taaza Toned Milk 500 ml"),
         ("Amul Taaza Toned Milk 500 ml", "Amul Double Toned Milk 500 ml"),
         ("Mother Dairy Full Cream Milk 1 L", "Mother Dairy Skimmed Milk 1 L"),
+        ("Amul Gold Milk 1 Ltr", "Amul Gold Homogenised Standardised Milk, 1 L Tetra Pak"),
+        ("Amul Gold Full Cream Milk 1 L", "Amul Gold Homogenised Standardised Milk 1 L"),
+        ("Amul Taaza Toned Milk 1 L", "Amul Taaza UHT Milk 1 L"),
     ]
     for title_a, title_b in conflict_pairs:
         res = compare_parsed_skus(parse_sku(title_a), parse_sku(title_b))
@@ -104,3 +107,17 @@ def test_exclusive_identity_conflict_matrix() -> None:
             f"Expected conflict rejection for {title_a!r} vs {title_b!r}"
         )
         assert res.rejection_reason is not None and res.rejection_reason.startswith("conflict:")
+
+    # Two Tetra Pak listings of the same milk should still match.
+    tetra_match = compare_parsed_skus(
+        parse_sku("Amul Taaza Toned Milk", "1 L Tetra Pak"),
+        parse_sku("Amul Taaza Toned UHT Milk", "1 L"),
+    )
+    assert tetra_match.compatible is True
+
+    # Non-milk products mentioning "dairy milk" must not pick up milk packaging conflicts.
+    choc_match = compare_parsed_skus(
+        parse_sku("Cadbury Dairy Milk 50 g"),
+        parse_sku("Cadbury Dairy Milk Chocolate 50 g"),
+    )
+    assert choc_match.compatible is True

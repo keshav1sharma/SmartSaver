@@ -39,7 +39,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -68,13 +67,11 @@ import com.smartsaver.android.features.search.resolveCardOfferBadges
 import com.smartsaver.android.features.search.resolveOfferEtaMinutes
 import com.smartsaver.android.features.search.sortCardOffers
 import com.smartsaver.android.ui.components.EmptyStateCard
-import com.smartsaver.android.ui.components.EtaPill
 import com.smartsaver.android.ui.components.LivePulseDot
 import com.smartsaver.android.ui.components.ProductThumbnail
 import com.smartsaver.android.ui.components.QuantityStepper
 import com.smartsaver.android.ui.components.SavingsPill
 import com.smartsaver.android.ui.components.SkeletonShimmerCard
-import com.smartsaver.android.ui.components.StatusPill
 import com.smartsaver.android.ui.components.StoreBadgeMode
 import com.smartsaver.android.ui.components.StoreIdentityChip
 import com.smartsaver.android.ui.components.StoreLogo
@@ -276,7 +273,6 @@ fun CategoryDetailScreen(
 
     val activeSub = category.subcategories.firstOrNull { it.id == homeState.activeSubcategoryId }
         ?: category.subcategories.first()
-    var inspectedCard by remember { mutableStateOf<UnifiedProductCard?>(null) }
 
     Column(
         modifier = Modifier
@@ -522,7 +518,7 @@ fun CategoryDetailScreen(
                                 card = card,
                                 quantity = qty,
                                 storeContexts = storeContexts,
-                                onInspect = { inspectedCard = card },
+                                onInspect = { basketViewModel.openCardDetail(card) },
                                 onIncrement = {
                                     if (qty == 0) basketViewModel.addProduct(card)
                                     else basketViewModel.incrementItem(itemKey)
@@ -534,23 +530,6 @@ fun CategoryDetailScreen(
                 }
             }
         }
-    }
-
-    // Multi-Store Price Comparison Bottom Sheet when tapping a grid card
-    inspectedCard?.let { card ->
-        val itemKey = basketViewModel.itemKey(card)
-        val qty = basketState.items.firstOrNull { it.catalogId == itemKey }?.quantity ?: 0
-        ProductComparisonSheet(
-            card = card,
-            quantity = qty,
-            storeContexts = storeContexts,
-            onDismiss = { inspectedCard = null },
-            onIncrement = {
-                if (qty == 0) basketViewModel.addProduct(card)
-                else basketViewModel.incrementItem(itemKey)
-            },
-            onDecrement = { basketViewModel.decrementItem(itemKey) },
-        )
     }
 }
 
@@ -709,166 +688,6 @@ private fun CategoryProductGridCard(
                     )
                 }
             }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun ProductComparisonSheet(
-    card: UnifiedProductCard,
-    quantity: Int,
-    storeContexts: Map<PlatformId, StoreContext>,
-    onDismiss: () -> Unit,
-    onIncrement: () -> Unit,
-    onDecrement: () -> Unit,
-) {
-    val scheme = MaterialTheme.colorScheme
-    val colors = SmartSaverTheme.colors
-    val displayOffers = sortCardOffers(card.offers, storeContexts)
-    val inStockOffers = displayOffers.filter { it.offer.inStock }
-    val bestOffer = inStockOffers.firstOrNull()?.offer
-    val worstOffer = inStockOffers.lastOrNull()?.offer
-    val spreadPaise = if (bestOffer != null && worstOffer != null) {
-        (worstOffer.pricePaise - bestOffer.pricePaise).coerceAtLeast(0L)
-    } else {
-        0L
-    }
-    val offerBadges = resolveCardOfferBadges(displayOffers, storeContexts)
-    val imageUrl = displayOffers.firstNotNullOfOrNull { it.offer.imageUrl?.takeIf(String::isNotBlank) }
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        containerColor = colors.cardSurface,
-        contentColor = scheme.onSurface,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                ProductThumbnail(
-                    imageUrl = imageUrl,
-                    contentDescription = card.displayTitle,
-                    size = 68.dp,
-                    cornerRadius = 16.dp,
-                )
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Text(
-                        text = card.displayTitle,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = scheme.onSurface,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = card.packSummary,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = scheme.onSurfaceVariant,
-                    )
-                    if (spreadPaise > 0L) {
-                        SavingsPill(text = "Save ${PricingFormatter.formatInr(spreadPaise)} across stores")
-                    }
-                }
-                QuantityStepper(
-                    quantity = quantity,
-                    onIncrement = onIncrement,
-                    onDecrement = onDecrement,
-                    filledWhenZero = true,
-                )
-            }
-
-            HorizontalDivider(color = colors.subtleBorder)
-
-            Text(
-                text = "Compare Across Stores",
-                style = MaterialTheme.typography.labelLarge,
-                color = scheme.onSurfaceVariant,
-            )
-
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                displayOffers.forEach { unifiedOffer ->
-                    val offer = unifiedOffer.offer
-                    val badge = offerBadges[offer.platformId]
-                    val isBest = badge != null || (inStockOffers.size == 1 && offer.inStock)
-                    val eta = resolveOfferEtaMinutes(offer.platformId, storeContexts)
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        color = if (isBest) colors.savingsBg else colors.nestedSurface,
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(
-                            width = if (isBest) 1.3.dp else 1.dp,
-                            color = if (isBest) scheme.primary else colors.subtleBorder,
-                        ),
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                StoreIdentityChip(
-                                    platformId = offer.platformId,
-                                    mode = StoreBadgeMode.LOGO_AND_NAME,
-                                    logoSize = 22.dp,
-                                    showContainer = false,
-                                )
-                                EtaPill(etaMinutes = eta)
-                            }
-                            if (offer.inStock) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    if (badge != null) {
-                                        StatusPill(
-                                            text = badge.label,
-                                            containerColor = scheme.primary,
-                                            contentColor = scheme.onPrimary,
-                                        )
-                                    }
-                                    if (offer.mrpPaise > offer.pricePaise) {
-                                        Text(
-                                            text = PricingFormatter.formatInr(offer.mrpPaise),
-                                            style = MaterialTheme.typography.bodySmall.tabularNums(),
-                                            color = scheme.onSurfaceVariant,
-                                            textDecoration = TextDecoration.LineThrough,
-                                        )
-                                    }
-                                    Text(
-                                        text = PricingFormatter.formatInr(offer.pricePaise),
-                                        style = MaterialTheme.typography.titleMedium.tabularNums(),
-                                        color = if (isBest) colors.savingsText else scheme.onSurface,
-                                        fontWeight = FontWeight.Bold,
-                                    )
-                                }
-                            } else {
-                                Text(
-                                    text = "Out of stock",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = scheme.error,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(14.dp))
         }
     }
 }

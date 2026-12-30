@@ -3,13 +3,16 @@ package com.smartsaver.android.features.basket
 import com.smartsaver.android.data.StoreCatalog
 import com.smartsaver.core.connectors.AccountPreferences
 import com.smartsaver.core.connectors.DeliveryPin
+import com.smartsaver.core.connectors.StoreConnector
 import com.smartsaver.core.connectors.StoreContext
+import com.smartsaver.core.connectors.StoreProductDetails
 import com.smartsaver.core.domain.BasketComparisonUseCase
 import com.smartsaver.core.domain.BasketItemSpec
 import com.smartsaver.core.domain.SplitCartOptimizer
 import com.smartsaver.core.domain.UnifiedProductCard
 import com.smartsaver.core.model.CartQuote
 import com.smartsaver.core.model.PlatformId
+import com.smartsaver.core.model.QuoteStatus
 import com.smartsaver.core.model.SplitCartPlan
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -27,13 +30,25 @@ data class BasketUiState(
     val isComparing: Boolean = false,
     val expandedQuoteStore: PlatformId? = null,
     val checkoutQuote: CartQuote? = null,
+    val selectedItemCatalogId: String? = null,
+    val selectedCard: UnifiedProductCard? = null,
+    val selectedItemPlatformId: PlatformId? = null,
+    val selectedItemDetails: StoreProductDetails? = null,
+    val isLoadingItemDetails: Boolean = false,
     val statusBanner: String? = null,
 ) {
     val totalItemCount: Int
         get() = items.sumOf(BasketItemSpec::quantity)
 
+    /** Quotes for stores that actually have at least one basket item available. */
+    val availableQuotes: List<CartQuote>
+        get() = rankedQuotes.filter { it.status != QuoteStatus.UNAVAILABLE && it.lineItems.isNotEmpty() }
+
     val bestQuote: CartQuote?
-        get() = rankedQuotes.firstOrNull()
+        get() = availableQuotes.firstOrNull()
+
+    val selectedItem: BasketItemSpec?
+        get() = selectedItemCatalogId?.let { id -> items.firstOrNull { it.catalogId == id } }
 }
 
 class BasketViewModel(
@@ -44,11 +59,14 @@ class BasketViewModel(
     private val demoModeProvider: () -> Boolean,
     private val scope: CoroutineScope,
     private val splitCartOptimizer: SplitCartOptimizer? = null,
+    private val connectorsProvider: () -> Map<PlatformId, StoreConnector> = { emptyMap() },
 ) {
     private val _uiState = MutableStateFlow(BasketUiState())
     val uiState: StateFlow<BasketUiState> = _uiState.asStateFlow()
 
     private var compareJob: Job? = null
+    private var detailJob: Job? = null
+    private val productDetailsCache = mutableMapOf<Pair<String, PlatformId>, StoreProductDetails>()
 
     fun itemKey(card: UnifiedProductCard): String {
         card.canonicalSkuId?.takeIf { it.isNotBlank() }?.let { return it }
@@ -127,10 +145,17 @@ class BasketViewModel(
                     item
                 }
             }
+            val keepDetailOpen = state.selectedCard != null || state.selectedItemCatalogId?.let { selected ->
+                updated.any { it.catalogId == selected }
+            } == true
             state.copy(
                 items = updated,
                 rankedQuotes = if (updated.isEmpty()) emptyList() else state.rankedQuotes,
                 splitCartPlan = if (updated.size < 2) null else state.splitCartPlan,
+                selectedItemCatalogId = if (keepDetailOpen) state.selectedItemCatalogId else null,
+                selectedItemPlatformId = if (keepDetailOpen) state.selectedItemPlatformId else null,
+                selectedItemDetails = if (keepDetailOpen) state.selectedItemDetails else null,
+                isLoadingItemDetails = if (keepDetailOpen) state.isLoadingItemDetails else false,
                 statusBanner = null,
             )
         }
@@ -152,8 +177,162 @@ class BasketViewModel(
         _uiState.update { it.copy(checkoutQuote = null) }
     }
 
+    fun openItemDetail(catalogId: String, initialPlatformId: PlatformId? = null) {
+        val item = _uiState.value.items.firstOrNull { it.catalogId == catalogId } ?: return
+        val availablePlatforms = buildList {
+            item.knownOffersByPlatform.keys.forEach(::add)
+            _uiState.value.availableQuotes.forEach { quote ->
+                val knownOffer = item.knownOffersByPlatform[quote.platformId]
+                val matches = quote.lineItems.any { line ->
+                    (knownOffer != null && line.catalogId == knownOffer.catalogId) ||
+                        (line.canonicalSkuId != null && line.canonicalSkuId == item.catalogId) ||
+                        line.catalogId == item.catalogId
+                }
+                if (matches) add(quote.platformId)
+            }
+        }.distinct()
+        val chosenPlatform = initialPlatformId?.takeIf { it in availablePlatforms }
+            ?: item.sourcePlatformId.takeIf { it in availablePlatforms }
+            ?: availablePlatforms.firstOrNull()
+            ?: item.sourcePlatformId
+
+        loadItemDetailsForPlatform(item, chosenPlatform)
+    }
+
+    fun openCardDetail(card: UnifiedProductCard, initialPlatformId: PlatformId? = null) {
+        val availablePlatforms = card.offers.map { it.offer.platformId }.distinct()
+        val cheapestPlatform = card.offers
+            .filter { it.offer.inStock }
+            .minByOrNull { it.offer.pricePaise }
+            ?.offer
+            ?.platformId
+        val chosenPlatform = initialPlatformId?.takeIf { it in availablePlatforms }
+            ?: cheapestPlatform
+            ?: availablePlatforms.firstOrNull()
+            ?: return
+
+        loadCardDetailsForPlatform(card, chosenPlatform)
+    }
+
+    fun selectItemDetailPlatform(platformId: PlatformId) {
+        if (_uiState.value.selectedItemPlatformId == platformId) return
+        _uiState.value.selectedItem?.let { item ->
+            loadItemDetailsForPlatform(item, platformId)
+            return
+        }
+        _uiState.value.selectedCard?.let { card ->
+            loadCardDetailsForPlatform(card, platformId)
+        }
+    }
+
+    private fun loadItemDetailsForPlatform(item: BasketItemSpec, platformId: PlatformId) {
+        val offer = item.knownOffersByPlatform[platformId]
+        val quoteLine = _uiState.value.availableQuotes
+            .firstOrNull { it.platformId == platformId }
+            ?.lineItems
+            ?.firstOrNull { line ->
+                (offer != null && line.catalogId == offer.catalogId) ||
+                    (line.canonicalSkuId != null && line.canonicalSkuId == item.catalogId) ||
+                    line.catalogId == item.catalogId
+            }
+        loadDetailsForTarget(
+            cacheScopeKey = item.catalogId,
+            selectedItemCatalogId = item.catalogId,
+            selectedCard = null,
+            platformId = platformId,
+            targetCatalogId = offer?.catalogId ?: quoteLine?.catalogId,
+            targetHandle = offer?.cartHandle ?: item.knownHandlesByPlatform[platformId],
+        )
+    }
+
+    private fun loadCardDetailsForPlatform(card: UnifiedProductCard, platformId: PlatformId) {
+        val cacheScopeKey = itemKey(card)
+        val offer = card.offers.firstOrNull { it.offer.platformId == platformId }?.offer
+        loadDetailsForTarget(
+            cacheScopeKey = cacheScopeKey,
+            selectedItemCatalogId = null,
+            selectedCard = card,
+            platformId = platformId,
+            targetCatalogId = offer?.catalogId,
+            targetHandle = offer?.cartHandle,
+        )
+    }
+
+    private fun loadDetailsForTarget(
+        cacheScopeKey: String,
+        selectedItemCatalogId: String?,
+        selectedCard: UnifiedProductCard?,
+        platformId: PlatformId,
+        targetCatalogId: String?,
+        targetHandle: com.smartsaver.core.model.ProviderCartHandle?,
+    ) {
+        val cacheKey = cacheScopeKey to platformId
+        val cached = productDetailsCache[cacheKey]
+        detailJob?.cancel()
+        _uiState.update {
+            it.copy(
+                selectedItemCatalogId = selectedItemCatalogId,
+                selectedCard = selectedCard,
+                selectedItemPlatformId = platformId,
+                selectedItemDetails = cached,
+                isLoadingItemDetails = cached == null,
+            )
+        }
+        if (cached != null) return
+
+        val connector = connectorsProvider()[platformId]
+        val context = storeContextsProvider()[platformId]
+        if (targetCatalogId == null || targetHandle == null || connector == null || context == null) {
+            _uiState.update { it.copy(isLoadingItemDetails = false) }
+            return
+        }
+
+        detailJob = scope.launch {
+            val fetched = runCatching {
+                connector.fetchProductDetails(
+                    catalogId = targetCatalogId,
+                    cartHandle = targetHandle,
+                    context = context,
+                    pin = pinProvider(),
+                )
+            }.getOrNull()
+            if (fetched != null) {
+                productDetailsCache[cacheKey] = fetched
+            }
+            _uiState.update { state ->
+                val sameTarget = if (selectedItemCatalogId != null) {
+                    state.selectedItemCatalogId == selectedItemCatalogId
+                } else {
+                    state.selectedCard != null && itemKey(state.selectedCard) == cacheScopeKey
+                }
+                if (sameTarget && state.selectedItemPlatformId == platformId) {
+                    state.copy(
+                        selectedItemDetails = fetched,
+                        isLoadingItemDetails = false,
+                    )
+                } else {
+                    state
+                }
+            }
+        }
+    }
+
+    fun dismissItemDetail() {
+        detailJob?.cancel()
+        _uiState.update {
+            it.copy(
+                selectedItemCatalogId = null,
+                selectedCard = null,
+                selectedItemPlatformId = null,
+                selectedItemDetails = null,
+                isLoadingItemDetails = false,
+            )
+        }
+    }
+
     fun markOrderedAndClear() {
         compareJob?.cancel()
+        detailJob?.cancel()
         _uiState.update {
             BasketUiState(statusBanner = "Order marked complete — basket cleared.")
         }
@@ -161,6 +340,7 @@ class BasketViewModel(
 
     fun clearBasket() {
         compareJob?.cancel()
+        detailJob?.cancel()
         _uiState.update {
             BasketUiState(statusBanner = "Basket cleared.")
         }

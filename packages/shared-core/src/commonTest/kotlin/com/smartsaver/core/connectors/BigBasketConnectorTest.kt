@@ -406,4 +406,142 @@ class BigBasketConnectorTest {
             addressCalls,
         )
     }
+
+    @Test
+    fun replacesSkuMapCartAndCombinesPackDescWithoutDoublingQty() = runTest {
+        val decrBodies = mutableListOf<String>()
+        val incrBodies = mutableListOf<String>()
+        val client = mockHttpClient { request ->
+            val path = request.url.encodedPath
+            val bodyText = (request.body as? TextContent)?.text.orEmpty()
+            val responseBody = when {
+                path.contains("listing-svc/v2/products") -> """
+                    {
+                      "tabs": [{
+                        "product_info": {
+                          "page": 1,
+                          "number_of_pages": 1,
+                          "products": [{
+                            "id": "400999",
+                            "desc": "Amul Gold Homogenised Standardised Milk",
+                            "brand": { "name": "Amul" },
+                            "w": "1 L",
+                            "pack_desc": "Tetra Pak",
+                            "pricing": { "discount": { "prim_price": { "sp": "83.00" }, "mrp": "83.00" } },
+                            "availability": { "avail_status": "001" }
+                          }]
+                        }
+                      }]
+                    }
+                """.trimIndent()
+                path.contains("cart/summary") -> """
+                    { "response": { "cart_info": { "111222": 1, "400999": 3, "total_qty": 4 } } }
+                """.trimIndent()
+                path.contains("c-decr-i") -> {
+                    decrBodies.add(bodyText)
+                    """{ "response": { "status": "ok" } }"""
+                }
+                path.contains("c-incr-i") -> {
+                    incrBodies.add(bodyText)
+                    """{ "response": { "status": "ok" } }"""
+                }
+                path.contains("order/v3/basket/detail") -> """{ "qc_info": { "qc_items": [] } }"""
+                path.contains("order/v3/checkout") -> """{ "poId": "PO-5566" }"""
+                path.contains("potentialorder/PO-5566/summary") -> """
+                    { "order_details": { "sub_total": 249.0, "final_total": 249.0, "charges": [] } }
+                """.trimIndent()
+                else -> error("Unexpected path: $path")
+            }
+            respond(
+                content = responseBody,
+                status = HttpStatusCode.OK,
+                headers = headersOf(HttpHeaders.ContentType, "application/json"),
+            )
+        }
+
+        val bridge = InMemoryCookieBridge(mutableMapOf("csurftoken" to "csrf-map"))
+        val connector = BigBasketConnector(
+            httpClient = ProviderHttpClient(bbNowConfig(mutationDelayMs = 0L), client, bridge),
+            sessionGate = ProviderSessionGate(warmer = NoopWarmer()),
+            cookieBridge = bridge,
+            delayFn = {},
+        )
+        val context = StoreContext(PlatformId.BBNOW, samplePin.addressId)
+
+        val offers = connector.search("amul gold", context, samplePin)
+        assertEquals("1 L Tetra Pak", offers.first().packText)
+
+        val result = connector.syncCheckoutCart(
+            items = listOf(
+                DesiredCartItem("400999", "Amul Gold", 3, 8300L, 8300L, ProviderCartHandle.Simple("400999")),
+            ),
+            policy = PreExistingCartPolicy.REPLACED,
+            ledger = null,
+            context = context,
+            pin = samplePin,
+        )
+        assertTrue(result.synced)
+        assertEquals(1, decrBodies.size)
+        assertTrue(decrBodies.first().contains("\"prod_id\":\"111222\""))
+        assertTrue(decrBodies.first().contains("\"qty\":1"))
+        // Existing qty for 400999 was already 3, so we must NOT increment again.
+        assertTrue(incrBodies.isEmpty())
+    }
+
+    @Test
+    fun fallsBackToBasketDetailWhenCartSummaryIsEmpty() = runTest {
+        val decrBodies = mutableListOf<String>()
+        val client = mockHttpClient { request ->
+            val path = request.url.encodedPath
+            val bodyText = (request.body as? TextContent)?.text.orEmpty()
+            val responseBody = when {
+                path.contains("cart/summary") -> """{ "response": { "cart_info": {} } }"""
+                path.contains("order/v3/basket/detail") -> """
+                    {
+                      "items": [
+                        { "sku_id": 555666, "p_desc": "Old Milk", "qty": 2 }
+                      ]
+                    }
+                """.trimIndent()
+                path.contains("c-decr-i") -> {
+                    decrBodies.add(bodyText)
+                    """{ "response": { "status": "ok" } }"""
+                }
+                path.contains("c-incr-i") -> """{ "response": { "status": "ok" } }"""
+                path.contains("order/v3/checkout") -> """{ "poId": "PO-7788" }"""
+                path.contains("potentialorder/PO-7788/summary") -> """
+                    { "order_details": { "sub_total": 83.0, "final_total": 83.0, "charges": [] } }
+                """.trimIndent()
+                else -> error("Unexpected path: $path")
+            }
+            respond(
+                content = responseBody,
+                status = HttpStatusCode.OK,
+                headers = headersOf(HttpHeaders.ContentType, "application/json"),
+            )
+        }
+
+        val bridge = InMemoryCookieBridge(mutableMapOf("csurftoken" to "csrf-fb"))
+        val connector = BigBasketConnector(
+            httpClient = ProviderHttpClient(bbNowConfig(mutationDelayMs = 0L), client, bridge),
+            sessionGate = ProviderSessionGate(warmer = NoopWarmer()),
+            cookieBridge = bridge,
+            delayFn = {},
+        )
+        val context = StoreContext(PlatformId.BBNOW, samplePin.addressId)
+
+        val result = connector.syncCheckoutCart(
+            items = listOf(
+                DesiredCartItem("400999", "Amul Gold", 1, 8300L, 8300L, ProviderCartHandle.Simple("400999")),
+            ),
+            policy = PreExistingCartPolicy.REPLACED,
+            ledger = null,
+            context = context,
+            pin = samplePin,
+        )
+        assertTrue(result.synced)
+        assertEquals(1, decrBodies.size)
+        assertTrue(decrBodies.first().contains("\"prod_id\":\"555666\""))
+        assertTrue(decrBodies.first().contains("\"qty\":2"))
+    }
 }
