@@ -92,6 +92,7 @@ import com.smartsaver.android.features.search.SearchScreen
 import com.smartsaver.android.features.search.SearchViewModel
 import com.smartsaver.android.share.ShareTitleParser
 import com.smartsaver.android.ui.components.FloatingBasketBar
+import com.smartsaver.android.ui.components.ProductDetailSheet
 import com.smartsaver.android.ui.theme.AppThemeMode
 import com.smartsaver.android.ui.theme.SmartSaverTheme
 import com.smartsaver.android.ui.theme.tabularNums
@@ -257,6 +258,7 @@ private fun SmartSaverRoot(
             demoModeProvider = { searchViewModel.uiState.value.demoMode },
             scope = scope,
             splitCartOptimizer = container.createSplitCartOptimizer(BuildConfig.DEFAULT_DEMO_MODE),
+            connectorsProvider = { container.connectorsFor(searchViewModel.uiState.value.demoMode) },
         )
     }
     val basketState by basketViewModel.uiState.collectAsState()
@@ -388,6 +390,14 @@ private fun SmartSaverRoot(
                     )
                 } else {
                     null
+                }
+                if (syncOutcome is CheckoutSyncOutcome.Failed) {
+                    val displayName = StoreCatalog.metadata(quote.platformId).displayName
+                    Toast.makeText(
+                        context,
+                        "Couldn't fully sync $displayName cart: ${syncOutcome.reason}",
+                        Toast.LENGTH_LONG,
+                    ).show()
                 }
                 val handoff = (syncOutcome as? CheckoutSyncOutcome.Synced)?.let { synced ->
                     container.createCheckoutHandoffCoordinator(false).buildHandoff(
@@ -546,7 +556,7 @@ private fun SmartSaverRoot(
         }
     }
 
-    val highestPayable = basketState.rankedQuotes.maxOfOrNull { it.netPayablePaise } ?: 0L
+    val highestPayable = basketState.availableQuotes.maxOfOrNull { it.netPayablePaise } ?: 0L
     val bestQuote = basketState.bestQuote
     val liveSavingsPaise = if (bestQuote != null && highestPayable > bestQuote.netPayablePaise) {
         highestPayable - bestQuote.netPayablePaise
@@ -674,6 +684,7 @@ private fun SmartSaverRoot(
                     AppTab.BASKET -> Box(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
                         BasketScreen(
                             viewModel = basketViewModel,
+                            storeContexts = pinState.storeContexts,
                             onLaunchWebViewCheckout = launchInAppCheckout,
                             onLaunchNativeCheckout = launchNativeCheckout,
                             onBrowseGroceries = { activeTab = AppTab.HOME },
@@ -777,6 +788,39 @@ private fun SmartSaverRoot(
                 onConfirmSignedIn = {
                     handleStoreSignInSuccess(platformId)
                 },
+            )
+        }
+
+        basketState.selectedItem?.let { selectedItem ->
+            ProductDetailSheet(
+                item = selectedItem,
+                availableQuotes = basketState.availableQuotes,
+                selectedPlatformId = basketState.selectedItemPlatformId,
+                fetchedDetails = basketState.selectedItemDetails,
+                isLoadingDetails = basketState.isLoadingItemDetails,
+                storeContexts = pinState.storeContexts,
+                onSelectPlatform = basketViewModel::selectItemDetailPlatform,
+                onDismiss = basketViewModel::dismissItemDetail,
+                onIncrement = { basketViewModel.incrementItem(selectedItem.catalogId) },
+                onDecrement = { basketViewModel.decrementItem(selectedItem.catalogId) },
+            )
+        } ?: basketState.selectedCard?.let { selectedCard ->
+            val itemKey = basketViewModel.itemKey(selectedCard)
+            val qty = basketState.items.firstOrNull { it.catalogId == itemKey }?.quantity ?: 0
+            ProductDetailSheet(
+                card = selectedCard,
+                quantity = qty,
+                selectedPlatformId = basketState.selectedItemPlatformId,
+                fetchedDetails = basketState.selectedItemDetails,
+                isLoadingDetails = basketState.isLoadingItemDetails,
+                storeContexts = pinState.storeContexts,
+                onSelectPlatform = basketViewModel::selectItemDetailPlatform,
+                onDismiss = basketViewModel::dismissItemDetail,
+                onIncrement = {
+                    if (qty == 0) basketViewModel.addProduct(selectedCard)
+                    else basketViewModel.incrementItem(itemKey)
+                },
+                onDecrement = { basketViewModel.decrementItem(itemKey) },
             )
         }
     }

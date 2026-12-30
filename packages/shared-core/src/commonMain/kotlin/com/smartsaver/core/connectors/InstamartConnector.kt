@@ -323,6 +323,109 @@ class InstamartConnector(
         sessionGate.markEvicted(platformId)
     }
 
+    override suspend fun fetchProductDetails(
+        catalogId: String,
+        cartHandle: ProviderCartHandle,
+        context: StoreContext,
+        pin: DeliveryPin,
+    ): StoreProductDetails? = runCatching {
+        val productId = when (cartHandle) {
+            is ProviderCartHandle.Instamart -> cartHandle.productId
+            is ProviderCartHandle.Simple -> cartHandle.productId
+            else -> catalogId
+        }.trim()
+        if (productId.isEmpty()) return null
+        val url = "$ORIGIN/api/instamart/item/$productId/widgets"
+        val headers = buildInstamartHeaders()
+        val rawBody = sessionGate.fetchInPage(
+            platformId = platformId,
+            origin = ORIGIN,
+            url = url,
+            method = "GET",
+            headers = headers,
+        )?.takeIf { it.statusCode == 200 }?.body
+            ?: runCatching { httpClient.get(url, headers = headers) }.getOrNull()
+                ?.takeIf { it.statusCode == 200 }?.body
+            ?: return null
+        parseInstamartProductDetails(rawBody)
+    }.getOrNull()
+
+    private fun parseInstamartProductDetails(rawBody: String): StoreProductDetails? {
+        val root = runCatching { json.parseToJsonElement(rawBody).jsonObject }.getOrNull() ?: return null
+        val data = root["data"]?.asObjectOrNull() ?: return null
+        val itemObj = data["item"]?.asObjectOrNull() ?: data
+        val variations = itemObj["variations"]?.asArrayOrNull().orEmpty()
+        val firstVar = variations.firstOrNull()?.asObjectOrNull()
+
+        val images = linkedSetOf<String>()
+        listOfNotNull(firstVar, itemObj, data).forEach { obj ->
+            obj["images"]?.asArrayOrNull()?.forEach { el ->
+                el.asStringOrNull()?.trim()?.takeIf { it.isNotEmpty() }?.let { raw ->
+                    images.add(if (raw.startsWith("http")) raw else "$IMAGE_CDN_BASE/$raw")
+                }
+            }
+            obj["imageIds"]?.asArrayOrNull()?.forEach { el ->
+                el.asStringOrNull()?.trim()?.takeIf { it.isNotEmpty() }?.let { raw ->
+                    images.add(if (raw.startsWith("http")) raw else "$IMAGE_CDN_BASE/$raw")
+                }
+            }
+        }
+        val highlights = linkedMapOf<String, String>()
+        var description: String? = cleanProductText(
+            firstVar?.get("sku_description")?.asStringOrNull()
+                ?: itemObj["description"]?.asStringOrNull()
+                ?: data["description"]?.asStringOrNull(),
+        )
+        var returnPolicy: String? = firstVar?.let { extractInstamartReturnPolicy(it, itemObj) }
+
+        data["cards"]?.asArrayOrNull()?.forEach { cardEl ->
+            val card = cardEl.asObjectOrNull()?.get("card")?.asObjectOrNull()?.get("card")?.asObjectOrNull()
+                ?: cardEl.asObjectOrNull()?.get("card")?.asObjectOrNull()
+                ?: cardEl.asObjectOrNull()
+                ?: return@forEach
+            val header = card["header"]?.asStringOrNull()
+                ?: card["title"]?.asStringOrNull()
+                ?: ""
+            val body = cleanProductText(
+                card["description"]?.asStringOrNull()
+                    ?: card["text"]?.asStringOrNull(),
+            )
+            if (!body.isNullOrBlank()) {
+                val lower = header.lowercase()
+                when {
+                    "return" in lower || "replace" in lower || "refund" in lower -> {
+                        if (returnPolicy == null) returnPolicy = body
+                    }
+                    "description" in lower || "about" in lower || "highlight" in lower -> {
+                        if (description == null || body.length > description!!.length) description = body
+                    }
+                }
+            }
+            card["attributeValues"]?.asArrayOrNull()?.forEach { attrEl ->
+                val attr = attrEl.asObjectOrNull() ?: return@forEach
+                val k = attr["key"]?.asStringOrNull()?.trim() ?: attr["name"]?.asStringOrNull()?.trim()
+                val v = cleanProductText(attr["value"]?.asStringOrNull())
+                if (!k.isNullOrBlank() && !v.isNullOrBlank() && highlights.size < 20) {
+                    val lower = k.lowercase()
+                    if (("return" in lower || "replace" in lower) && returnPolicy == null) {
+                        returnPolicy = v
+                    }
+                    highlights[k] = v
+                }
+            }
+        }
+
+        if (images.isEmpty() && description == null && returnPolicy == null && highlights.isEmpty()) {
+            return null
+        }
+        return StoreProductDetails(
+            imageUrls = images.toList(),
+            description = description,
+            returnPolicy = returnPolicy,
+            highlights = highlights,
+        )
+    }
+
     private suspend fun buildInstamartHeaders(): Map<String, String> {
         val cookies = parseCookies(cookieBridge.getCookieHeader(ORIGIN))
         val rawDeviceId = cookies["deviceId"] ?: cookies["_device_id"] ?: cookies["sw_device_id"]
@@ -544,10 +647,49 @@ class InstamartConnector(
                         ?: v["quantityDescription"]?.asStringOrNull()
                         ?: weightGrams?.let { "${it} g" }
                         ?: ""
-                    val imageUrl = v["images"]?.asArrayOrNull()?.firstOrNull()?.asStringOrNull()
-                        ?: v["imageIds"]?.asArrayOrNull()?.firstOrNull()?.asStringOrNull()?.let { id ->
-                            if (id.startsWith("http")) id else "https://instamart-media-assets.swiggy.com/swiggy/image/upload/fl_lossy,f_auto,q_auto,h_600/$id"
+                    val imageUrls = buildList {
+                        v["images"]?.asArrayOrNull()?.forEach { el ->
+                            el.asStringOrNull()?.trim()?.takeIf { it.isNotEmpty() }?.let(::add)
                         }
+                        v["imageIds"]?.asArrayOrNull()?.forEach { el ->
+                            el.asStringOrNull()?.trim()?.takeIf { it.isNotEmpty() }?.let { id ->
+                                val resolved = if (id.startsWith("http")) id else "$IMAGE_CDN_BASE/$id"
+                                add(resolved)
+                            }
+                        }
+                        itemObj["imageIds"]?.asArrayOrNull()?.forEach { el ->
+                            el.asStringOrNull()?.trim()?.takeIf { it.isNotEmpty() }?.let { id ->
+                                val resolved = if (id.startsWith("http")) id else "$IMAGE_CDN_BASE/$id"
+                                add(resolved)
+                            }
+                        }
+                    }.distinct()
+                    val imageUrl = imageUrls.firstOrNull()
+                    val description = cleanProductText(
+                        v["sku_description"]?.asStringOrNull()
+                            ?: v["description"]?.asStringOrNull()
+                            ?: itemObj["description"]?.asStringOrNull()
+                            ?: itemObj["shortDescription"]?.asStringOrNull(),
+                    )
+                    val returnPolicy = extractInstamartReturnPolicy(v, itemObj)
+                    val highlights = buildMap {
+                        brand?.takeIf { it.isNotBlank() }?.let { put("Brand", it) }
+                        (v["category"]?.asStringOrNull() ?: itemObj["category"]?.asStringOrNull())
+                            ?.trim()?.takeIf { it.isNotEmpty() }?.let { put("Category", it) }
+                        (v["subCategory"]?.asStringOrNull() ?: itemObj["subCategory"]?.asStringOrNull())
+                            ?.trim()?.takeIf { it.isNotEmpty() }?.let { put("Sub-category", it) }
+                        (v["shelfLife"]?.asStringOrNull() ?: v["shelf_life"]?.asStringOrNull()
+                            ?: itemObj["meta"]?.asObjectOrNull()?.get("shelfLife")?.asStringOrNull())
+                            ?.trim()?.takeIf { it.isNotEmpty() }?.let { put("Shelf life", it) }
+                        (v["countryOfOrigin"]?.asStringOrNull() ?: v["country_of_origin"]?.asStringOrNull()
+                            ?: itemObj["meta"]?.asObjectOrNull()?.get("countryOfOrigin")?.asStringOrNull())
+                            ?.trim()?.takeIf { it.isNotEmpty() }?.let { put("Country of origin", it) }
+                        (v["manufacturerName"]?.asStringOrNull() ?: itemObj["meta"]?.asObjectOrNull()?.get("manufacturerName")?.asStringOrNull())
+                            ?.trim()?.takeIf { it.isNotEmpty() }?.let { put("Manufacturer", it) }
+                        val ratingVal = itemObj["rating"]?.asStringOrNull()
+                            ?: v["rating"]?.asStringOrNull()
+                        ratingVal?.trim()?.takeIf { it.isNotEmpty() && it != "0" }?.let { put("Rating", it) }
+                    }
 
                     offers.add(
                         StoreOffer(
@@ -566,6 +708,10 @@ class InstamartConnector(
                                 spin = spin,
                                 storeId = storeId,
                             ),
+                            imageUrls = imageUrls,
+                            description = description,
+                            returnPolicy = returnPolicy,
+                            highlights = highlights,
                         ),
                     )
                 }
@@ -690,6 +836,7 @@ class InstamartConnector(
         private const val CART_SYNC_URL = "$ORIGIN/api/instamart/checkout/v2/cart?pageType=INSTAMART_CART"
         private const val CART_CLEAR_URL = "$ORIGIN/api/instamart/checkout/v2/cart/clear"
         private const val CHECKOUT_URL = "$ORIGIN/instamart/checkout"
+        private const val IMAGE_CDN_BASE = "https://instamart-media-assets.swiggy.com/swiggy/image/upload/fl_lossy,f_auto,q_auto,h_600"
         private const val BUILD_VERSION = "2.372.0"
         private const val HTTP_TOO_MANY_REQUESTS = 429
         private val NUMERIC_POD_REGEX = Regex("^\\d+$")
@@ -729,6 +876,45 @@ internal fun moneyElementToPaise(element: JsonElement?): Long? {
         return units * 100L + round(nanos / 10_000_000.0).toLong()
     }
     return rupeesElementToPaise(element)
+}
+
+internal fun cleanProductText(raw: String?): String? {
+    if (raw.isNullOrBlank()) return null
+    val cleaned = raw
+        .replace(Regex("<br\\s*/?>", RegexOption.IGNORE_CASE), "\n")
+        .replace(Regex("</p>", RegexOption.IGNORE_CASE), "\n\n")
+        .replace(Regex("<[^>]+>"), " ")
+        .replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&nbsp;", " ")
+        .replace(Regex("[ \\t]+"), " ")
+        .replace(Regex("\\n{3,}"), "\n\n")
+        .trim()
+    return cleaned.takeIf { it.isNotEmpty() }
+}
+
+private fun extractInstamartReturnPolicy(variation: JsonObject, item: JsonObject): String? {
+    val vMeta = variation["meta"]?.asObjectOrNull()
+    val iMeta = item["meta"]?.asObjectOrNull()
+    val explicit = variation["returnPolicy"]?.asStringOrNull()
+        ?: variation["return_policy"]?.asStringOrNull()
+        ?: variation["replacementPolicy"]?.asStringOrNull()
+        ?: vMeta?.get("returnPolicy")?.asStringOrNull()
+        ?: item["returnPolicy"]?.asStringOrNull()
+        ?: iMeta?.get("returnPolicy")?.asStringOrNull()
+    cleanProductText(explicit)?.let { return it }
+    val returnable = variation["isReturnable"]?.asBooleanOrNull()
+        ?: vMeta?.get("isReturnable")?.asBooleanOrNull()
+        ?: item["isReturnable"]?.asBooleanOrNull()
+        ?: iMeta?.get("isReturnable")?.asBooleanOrNull()
+    return when (returnable) {
+        true -> "Returnable (check window in Instamart)"
+        false -> "Non-returnable item"
+        null -> null
+    }
 }
 
 internal fun JsonElement.asObjectOrNull(): JsonObject? = this as? JsonObject

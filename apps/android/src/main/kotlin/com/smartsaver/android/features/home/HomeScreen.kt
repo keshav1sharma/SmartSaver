@@ -142,7 +142,6 @@ fun HomeScreen(
     val scheme = MaterialTheme.colorScheme
     val colors = SmartSaverTheme.colors
     var hintIndex by remember { mutableIntStateOf(0) }
-    var inspectedCard by remember { mutableStateOf<UnifiedProductCard?>(null) }
 
     LaunchedEffect(Unit) {
         while (true) {
@@ -397,7 +396,7 @@ fun HomeScreen(
                                 card = card,
                                 quantity = qty,
                                 storeContexts = storeContexts,
-                                onInspect = { inspectedCard = card },
+                                onInspect = { basketViewModel.openCardDetail(card) },
                                 onIncrement = {
                                     if (qty == 0) basketViewModel.addProduct(card)
                                     else basketViewModel.incrementItem(itemKey)
@@ -470,7 +469,7 @@ fun HomeScreen(
                                 card = card,
                                 quantity = qty,
                                 storeContexts = storeContexts,
-                                onInspect = { inspectedCard = card },
+                                onInspect = { basketViewModel.openCardDetail(card) },
                                 onIncrement = {
                                     if (qty == 0) basketViewModel.addProduct(card)
                                     else basketViewModel.incrementItem(itemKey)
@@ -537,23 +536,6 @@ fun HomeScreen(
                 }
             }
         }
-    }
-
-    // Tap any Home deal card -> live multi-store comparison bottom sheet
-    inspectedCard?.let { card ->
-        val itemKey = basketViewModel.itemKey(card)
-        val qty = basketState.items.firstOrNull { it.catalogId == itemKey }?.quantity ?: 0
-        ProductComparisonSheet(
-            card = card,
-            quantity = qty,
-            storeContexts = storeContexts,
-            onDismiss = { inspectedCard = null },
-            onIncrement = {
-                if (qty == 0) basketViewModel.addProduct(card)
-                else basketViewModel.incrementItem(itemKey)
-            },
-            onDecrement = { basketViewModel.decrementItem(itemKey) },
-        )
     }
 }
 

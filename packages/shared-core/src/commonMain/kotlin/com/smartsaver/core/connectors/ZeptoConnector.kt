@@ -588,16 +588,72 @@ class ZeptoConnector(
                 val outOfStock = productResponse["outOfStock"]?.jsonPrimitive?.booleanOrNull == true
                 val inStock = !outOfStock && (availableQuantity == null || availableQuantity > 0)
 
-                val rawImageUrl = variant?.get("images")?.asArrayOrNull()
-                    ?.firstOrNull()?.asObjectOrNull()
-                    ?.get("path")?.jsonPrimitive?.contentOrNull
-                    ?: productResponse["imageUrl"]?.jsonPrimitive?.contentOrNull
-                val imageUrl = rawImageUrl?.takeIf { it.isNotBlank() }?.let { path ->
-                    if (path.startsWith("http://") || path.startsWith("https://")) {
-                        path
-                    } else {
-                        "$IMAGE_CDN_BASE/${path.trimStart('/')}"
+                val imageUrls = buildList {
+                    variant?.get("images")?.asArrayOrNull()?.forEach { imgEl ->
+                        val raw = imgEl.asObjectOrNull()?.get("path")?.jsonPrimitive?.contentOrNull
+                            ?.trim()
+                            ?.takeIf { it.isNotEmpty() }
+                            ?: return@forEach
+                        val resolved = if (raw.startsWith("http://") || raw.startsWith("https://")) {
+                            raw
+                        } else {
+                            "$IMAGE_CDN_BASE/${raw.trimStart('/')}"
+                        }
+                        add(resolved)
                     }
+                    productResponse["imageUrl"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }?.let { raw ->
+                        val resolved = if (raw.startsWith("http://") || raw.startsWith("https://")) {
+                            raw
+                        } else {
+                            "$IMAGE_CDN_BASE/${raw.trimStart('/')}"
+                        }
+                        add(resolved)
+                    }
+                }.distinct()
+                val imageUrl = imageUrls.firstOrNull()
+                val description = cleanProductText(
+                    product?.get("description")?.jsonPrimitive?.contentOrNull
+                        ?: variant?.get("description")?.jsonPrimitive?.contentOrNull
+                        ?: productResponse["description"]?.jsonPrimitive?.contentOrNull
+                        ?: product?.get("metaDescription")?.jsonPrimitive?.contentOrNull,
+                )
+                val returnPolicy = cleanProductText(
+                    product?.get("returnPolicy")?.jsonPrimitive?.contentOrNull
+                        ?: productResponse["returnPolicy"]?.jsonPrimitive?.contentOrNull
+                        ?: product?.get("replacementPolicy")?.jsonPrimitive?.contentOrNull
+                        ?: variant?.get("returnPolicy")?.jsonPrimitive?.contentOrNull,
+                ) ?: when (
+                    product?.get("isReturnable")?.jsonPrimitive?.booleanOrNull
+                        ?: variant?.get("isReturnable")?.jsonPrimitive?.booleanOrNull
+                        ?: productResponse["isReturnable"]?.jsonPrimitive?.booleanOrNull
+                ) {
+                    true -> "Returnable (check window in Zepto)"
+                    false -> "Non-returnable item"
+                    null -> null
+                }
+                val highlights = buildMap {
+                    brand?.takeIf { it.isNotBlank() }?.let { put("Brand", it) }
+                    product?.get("countryOfOrigin")?.jsonPrimitive?.contentOrNull
+                        ?.trim()?.takeIf { it.isNotEmpty() }?.let { put("Country of origin", it) }
+                    product?.get("manufacturerName")?.jsonPrimitive?.contentOrNull
+                        ?.trim()?.takeIf { it.isNotEmpty() }?.let { put("Manufacturer", it) }
+                    product?.get("ingredients")?.jsonPrimitive?.contentOrNull
+                        ?.trim()?.takeIf { it.isNotEmpty() }?.let { put("Ingredients", it) }
+                    (variant?.get("shelfLifeInHours")?.jsonPrimitive?.intOrNull
+                        ?: product?.get("shelfLifeInHours")?.jsonPrimitive?.intOrNull)
+                        ?.takeIf { it > 0 }?.let { hrs ->
+                            val label = if (hrs >= 48) "${hrs / 24} days" else "$hrs hours"
+                            put("Shelf life", label)
+                        }
+                    val rating = productResponse["ratingSummary"]?.asObjectOrNull()
+                        ?.get("averageRating")?.jsonPrimitive?.contentOrNull
+                    val ratingCount = productResponse["ratingSummary"]?.asObjectOrNull()
+                        ?.get("totalRatings")?.jsonPrimitive?.contentOrNull
+                    if (!rating.isNullOrBlank() && rating != "0") {
+                        put("Rating", if (!ratingCount.isNullOrBlank()) "$rating ($ratingCount)" else rating)
+                    }
+                    product?.get("keyFeatures")?.jsonPrimitive?.contentOrNull
+                        ?.let(::cleanProductText)?.let { put("Key features", it) }
                 }
 
                 offers.add(
@@ -616,6 +672,10 @@ class ZeptoConnector(
                             storeProductId = storeProductId,
                             storeId = storeId,
                         ),
+                        imageUrls = imageUrls,
+                        description = description,
+                        returnPolicy = returnPolicy,
+                        highlights = highlights,
                     ),
                 )
             }

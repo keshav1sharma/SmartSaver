@@ -742,6 +742,7 @@ fun SearchScreen(
                         card = card,
                         quantity = qty,
                         storeContexts = storeContexts,
+                        onInspect = { platformId -> basketViewModel.openCardDetail(card, initialPlatformId = platformId) },
                         onIncrement = {
                             if (qty == 0) basketViewModel.addProduct(card)
                             else basketViewModel.incrementItem(itemKey)
@@ -972,6 +973,7 @@ private fun UnifiedProductCardItem(
     card: UnifiedProductCard,
     quantity: Int,
     storeContexts: Map<PlatformId, StoreContext>,
+    onInspect: (PlatformId?) -> Unit,
     onIncrement: () -> Unit,
     onDecrement: () -> Unit,
 ) {
@@ -991,7 +993,10 @@ private fun UnifiedProductCardItem(
     val imageUrl = displayOffers.firstNotNullOfOrNull { it.offer.imageUrl?.takeIf(String::isNotBlank) }
 
     Surface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .clickable { onInspect(null) },
         color = colors.cardSurface,
         shape = RoundedCornerShape(20.dp),
         border = BorderStroke(1.dp, scheme.outlineVariant),
@@ -1106,7 +1111,10 @@ private fun UnifiedProductCardItem(
                                 !PricingFormatter.areEquivalentPacks(offer.packText, card.packSummary)
 
                             Surface(
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable { onInspect(offer.platformId) },
                                 color = if (isHighlighted) colors.savingsBg else colors.nestedSurface,
                                 shape = RoundedCornerShape(14.dp),
                                 border = BorderStroke(

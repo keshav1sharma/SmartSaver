@@ -393,6 +393,27 @@ def _extract_conflict_tags(text: str) -> dict[str, str]:
     elif re.search(r"\btoned\b|\btaaza\b", low):
         tags["milk_variant"] = "toned"
 
+    # Separate UHT / Tetra Pak shelf-stable milk from fresh pouch/packet milk.
+    is_dairy_milk = bool(re.search(r"\b(?:milk|doodh)\b", low)) and not bool(
+        re.search(
+            r"\b(?:dairy\s+milk|milk\s+powder|milkshake|milk\s+shake|condensed|"
+            r"evaporated|chocolate|biscuit|cookie|bar|cake|soap|lotion)\b",
+            low,
+        )
+    )
+    if re.search(
+        r"\b(?:tetra\s*paks?|tetra\s*packs?|tetrapaks?|tetra|uht|aseptic|long\s*-?\s*life)\b",
+        low,
+    ):
+        tags["milk_packaging"] = "tetra_uht"
+    elif is_dairy_milk:
+        if re.search(r"\b(?:pouch|pouches|poly\s*pack|packet|sachet)\b", low):
+            tags["milk_packaging"] = "fresh_pouch"
+        elif re.search(r"\bhomogeni[sz]ed\s+standardi[sz]ed\b", low):
+            tags["milk_packaging"] = "tetra_uht"
+        else:
+            tags["milk_packaging"] = "fresh_pouch"
+
     return tags
 
 

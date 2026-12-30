@@ -297,4 +297,347 @@ class BasketViewModelTest {
         assertEquals(0, vm.quantityFor(milk500))
         assertEquals(1, vm.uiState.value.totalItemCount)
     }
+
+    @Test
+    fun itemDetailSheetOpensDismissesAndClearsWhenItemRemovedOrCleared() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val scope = TestScope(dispatcher)
+        val pin = IndianLocalities.defaultPin
+        val vm = BasketViewModel(
+            comparisonUseCaseFactory = {
+                BasketComparisonUseCase(
+                    connectors = emptyMap(),
+                    configsByPlatform = StoreCatalog.defaultConfigs,
+                    matchClient = DemoMatchServiceClient(),
+                )
+            },
+            pinProvider = { pin },
+            storeContextsProvider = { emptyMap() },
+            accountPreferencesProvider = { emptyMap() },
+            demoModeProvider = { true },
+            scope = scope,
+        )
+
+        val card = UnifiedProductCard(
+            canonicalSkuId = "amul-butter-500",
+            displayTitle = "Amul Pasteurised Salted Butter Family Pack",
+            packSummary = "500 g",
+            offers = listOf(
+                UnifiedProductOffer(
+                    offer = StoreOffer(
+                        platformId = PlatformId.BLINKIT,
+                        catalogId = "blk-butter-500",
+                        title = "Amul Pasteurised Salted Butter Family Pack",
+                        brand = "Amul",
+                        packText = "500 g",
+                        pricePaise = 27_500L,
+                        mrpPaise = 29_500L,
+                        inStock = true,
+                        cartHandle = ProviderCartHandle.Simple("blk-butter-500"),
+                    ),
+                    matchType = MatchType.EXACT,
+                ),
+            ),
+        )
+
+        vm.openItemDetail("missing-id")
+        assertEquals(null, vm.uiState.value.selectedItem)
+
+        vm.addProduct(card)
+        advanceUntilIdle()
+        val key = vm.itemKey(card)
+
+        vm.openItemDetail(key)
+        assertEquals(key, vm.uiState.value.selectedItemCatalogId)
+        assertEquals("Amul Pasteurised Salted Butter Family Pack", vm.uiState.value.selectedItem?.title)
+
+        vm.dismissItemDetail()
+        assertEquals(null, vm.uiState.value.selectedItem)
+
+        vm.openItemDetail(key)
+        vm.decrementItem(key)
+        advanceUntilIdle()
+        assertEquals(null, vm.uiState.value.selectedItemCatalogId)
+        assertEquals(null, vm.uiState.value.selectedItem)
+
+        vm.addProduct(card)
+        advanceUntilIdle()
+        vm.openItemDetail(key)
+        vm.clearBasket()
+        assertEquals(null, vm.uiState.value.selectedItemCatalogId)
+    }
+
+    @Test
+    fun availableQuotesExcludeUnavailableOrEmptyLineItemStores() = runTest {
+        val state = BasketUiState(
+            rankedQuotes = listOf(
+                com.smartsaver.core.model.CartQuote(
+                    platformId = PlatformId.ZEPTO,
+                    status = com.smartsaver.core.model.QuoteStatus.UNAVAILABLE,
+                    quoteFreshness = QuoteFreshness.LIVE_ITEMS_EST,
+                    lineItems = emptyList(),
+                    itemSubtotalPaise = 0L,
+                    mrpTotalPaise = 0L,
+                    missingItemsCount = 2,
+                    fees = com.smartsaver.core.model.CartFees(),
+                    netPayablePaise = 0L,
+                    checkout = com.smartsaver.core.model.CartCheckoutInfo(
+                        inAppWebviewReady = true,
+                        appHandoffSupport = com.smartsaver.core.model.AppHandoffSupport.UNSUPPORTED,
+                    ),
+                ),
+                com.smartsaver.core.model.CartQuote(
+                    platformId = PlatformId.INSTAMART,
+                    status = com.smartsaver.core.model.QuoteStatus.READY,
+                    quoteFreshness = QuoteFreshness.LIVE_ITEMS_EST,
+                    lineItems = listOf(
+                        com.smartsaver.core.model.CartLineItem(
+                            catalogId = "im-1",
+                            title = "Item",
+                            quantity = 1,
+                            unitPricePaise = 9_500L,
+                            mrpPaise = 10_000L,
+                            matchType = MatchType.EXACT,
+                        ),
+                    ),
+                    itemSubtotalPaise = 9_500L,
+                    mrpTotalPaise = 10_000L,
+                    missingItemsCount = 0,
+                    fees = com.smartsaver.core.model.CartFees(deliveryPaise = 2_500L),
+                    netPayablePaise = 12_000L,
+                    checkout = com.smartsaver.core.model.CartCheckoutInfo(
+                        inAppWebviewReady = true,
+                        appHandoffSupport = com.smartsaver.core.model.AppHandoffSupport.UNSUPPORTED,
+                    ),
+                ),
+            ),
+        )
+        assertEquals(listOf(PlatformId.INSTAMART), state.availableQuotes.map { it.platformId })
+        assertEquals(PlatformId.INSTAMART, state.bestQuote?.platformId)
+    }
+
+    @Test
+    fun selectingProviderInItemDetailFetchesAndCachesStoreSpecificDetails() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val scope = TestScope(dispatcher)
+        val pin = IndianLocalities.defaultPin
+        val contexts = mapOf(
+            PlatformId.INSTAMART to StoreContext(platformId = PlatformId.INSTAMART, addressId = pin.addressId),
+            PlatformId.BLINKIT to StoreContext(platformId = PlatformId.BLINKIT, addressId = pin.addressId),
+        )
+        val detailCalls = mutableListOf<PlatformId>()
+        val fakeConnectors = mapOf(
+            PlatformId.INSTAMART to object : com.smartsaver.core.connectors.StoreConnector by DemoCatalogConnector(PlatformId.INSTAMART) {
+                override suspend fun fetchProductDetails(
+                    catalogId: String,
+                    cartHandle: ProviderCartHandle,
+                    context: StoreContext,
+                    pin: com.smartsaver.core.connectors.DeliveryPin,
+                ): com.smartsaver.core.connectors.StoreProductDetails {
+                    detailCalls.add(PlatformId.INSTAMART)
+                    return com.smartsaver.core.connectors.StoreProductDetails(
+                        description = "Instamart description",
+                        returnPolicy = "Instamart non-returnable",
+                    )
+                }
+            },
+            PlatformId.BLINKIT to object : com.smartsaver.core.connectors.StoreConnector by DemoCatalogConnector(PlatformId.BLINKIT) {
+                override suspend fun fetchProductDetails(
+                    catalogId: String,
+                    cartHandle: ProviderCartHandle,
+                    context: StoreContext,
+                    pin: com.smartsaver.core.connectors.DeliveryPin,
+                ): com.smartsaver.core.connectors.StoreProductDetails {
+                    detailCalls.add(PlatformId.BLINKIT)
+                    return com.smartsaver.core.connectors.StoreProductDetails(
+                        description = "Blinkit description",
+                        returnPolicy = "Blinkit 24h replacement",
+                    )
+                }
+            },
+        )
+        val vm = BasketViewModel(
+            comparisonUseCaseFactory = {
+                BasketComparisonUseCase(
+                    connectors = emptyMap(),
+                    configsByPlatform = StoreCatalog.defaultConfigs,
+                    matchClient = DemoMatchServiceClient(),
+                )
+            },
+            pinProvider = { pin },
+            storeContextsProvider = { contexts },
+            accountPreferencesProvider = { emptyMap() },
+            demoModeProvider = { true },
+            scope = scope,
+            connectorsProvider = { fakeConnectors },
+        )
+
+        val card = UnifiedProductCard(
+            canonicalSkuId = "amul-gold-1l",
+            displayTitle = "Amul Gold Milk",
+            packSummary = "1 L",
+            offers = listOf(
+                UnifiedProductOffer(
+                    offer = StoreOffer(
+                        platformId = PlatformId.INSTAMART,
+                        catalogId = "im-gold",
+                        title = "Amul Gold Milk 1 Ltr",
+                        packText = "1 ltr",
+                        pricePaise = 7_400L,
+                        mrpPaise = 7_600L,
+                        inStock = true,
+                        cartHandle = ProviderCartHandle.Simple("im-gold"),
+                    ),
+                    matchType = MatchType.EXACT,
+                ),
+                UnifiedProductOffer(
+                    offer = StoreOffer(
+                        platformId = PlatformId.BLINKIT,
+                        catalogId = "blk-gold",
+                        title = "Amul Gold Full Cream Milk",
+                        packText = "1 ltr",
+                        pricePaise = 7_600L,
+                        mrpPaise = 7_600L,
+                        inStock = true,
+                        cartHandle = ProviderCartHandle.Simple("blk-gold"),
+                    ),
+                    matchType = MatchType.EXACT,
+                ),
+            ),
+        )
+
+        vm.addProduct(card)
+        advanceUntilIdle()
+        val key = vm.itemKey(card)
+
+        vm.openItemDetail(key)
+        advanceUntilIdle()
+        assertEquals(PlatformId.INSTAMART, vm.uiState.value.selectedItemPlatformId)
+        assertEquals("Instamart non-returnable", vm.uiState.value.selectedItemDetails?.returnPolicy)
+
+        vm.selectItemDetailPlatform(PlatformId.BLINKIT)
+        advanceUntilIdle()
+        assertEquals(PlatformId.BLINKIT, vm.uiState.value.selectedItemPlatformId)
+        assertEquals("Blinkit 24h replacement", vm.uiState.value.selectedItemDetails?.returnPolicy)
+        assertEquals(listOf(PlatformId.INSTAMART, PlatformId.BLINKIT), detailCalls)
+
+        // Switching back uses cache and does not re-fetch.
+        vm.selectItemDetailPlatform(PlatformId.INSTAMART)
+        advanceUntilIdle()
+        assertEquals("Instamart non-returnable", vm.uiState.value.selectedItemDetails?.returnPolicy)
+        assertEquals(listOf(PlatformId.INSTAMART, PlatformId.BLINKIT), detailCalls)
+    }
+
+    @Test
+    fun openingCardDetailSharesCacheWithBasketItemDetailAndSwitchesStores() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val scope = TestScope(dispatcher)
+        val pin = IndianLocalities.defaultPin
+        val contexts = mapOf(
+            PlatformId.INSTAMART to StoreContext(platformId = PlatformId.INSTAMART, addressId = pin.addressId),
+            PlatformId.BLINKIT to StoreContext(platformId = PlatformId.BLINKIT, addressId = pin.addressId),
+        )
+        val detailCalls = mutableListOf<PlatformId>()
+        val fakeConnectors = mapOf(
+            PlatformId.INSTAMART to object : com.smartsaver.core.connectors.StoreConnector by DemoCatalogConnector(PlatformId.INSTAMART) {
+                override suspend fun fetchProductDetails(
+                    catalogId: String,
+                    cartHandle: ProviderCartHandle,
+                    context: StoreContext,
+                    pin: com.smartsaver.core.connectors.DeliveryPin,
+                ): com.smartsaver.core.connectors.StoreProductDetails {
+                    detailCalls.add(PlatformId.INSTAMART)
+                    return com.smartsaver.core.connectors.StoreProductDetails(
+                        description = "Instamart carrot details",
+                        returnPolicy = "Instamart policy",
+                    )
+                }
+            },
+            PlatformId.BLINKIT to object : com.smartsaver.core.connectors.StoreConnector by DemoCatalogConnector(PlatformId.BLINKIT) {
+                override suspend fun fetchProductDetails(
+                    catalogId: String,
+                    cartHandle: ProviderCartHandle,
+                    context: StoreContext,
+                    pin: com.smartsaver.core.connectors.DeliveryPin,
+                ): com.smartsaver.core.connectors.StoreProductDetails {
+                    detailCalls.add(PlatformId.BLINKIT)
+                    return com.smartsaver.core.connectors.StoreProductDetails(
+                        description = "Blinkit carrot details",
+                        returnPolicy = "Blinkit policy",
+                    )
+                }
+            },
+        )
+        val vm = BasketViewModel(
+            comparisonUseCaseFactory = {
+                BasketComparisonUseCase(
+                    connectors = emptyMap(),
+                    configsByPlatform = StoreCatalog.defaultConfigs,
+                    matchClient = DemoMatchServiceClient(),
+                )
+            },
+            pinProvider = { pin },
+            storeContextsProvider = { contexts },
+            accountPreferencesProvider = { emptyMap() },
+            demoModeProvider = { true },
+            scope = scope,
+            connectorsProvider = { fakeConnectors },
+        )
+
+        val card = UnifiedProductCard(
+            canonicalSkuId = "red-carrot-500g",
+            displayTitle = "Red Carrot (Gajar)",
+            packSummary = "500 g",
+            offers = listOf(
+                UnifiedProductOffer(
+                    offer = StoreOffer(
+                        platformId = PlatformId.BLINKIT,
+                        catalogId = "blk-carrot",
+                        title = "Red Carrot",
+                        packText = "500 g",
+                        pricePaise = 2_400L,
+                        mrpPaise = 3_000L,
+                        inStock = true,
+                        cartHandle = ProviderCartHandle.Simple("blk-carrot"),
+                    ),
+                    matchType = MatchType.EXACT,
+                ),
+                UnifiedProductOffer(
+                    offer = StoreOffer(
+                        platformId = PlatformId.INSTAMART,
+                        catalogId = "im-carrot",
+                        title = "Fresh Red Carrot",
+                        packText = "500 g",
+                        pricePaise = 2_400L,
+                        mrpPaise = 3_100L,
+                        inStock = true,
+                        cartHandle = ProviderCartHandle.Simple("im-carrot"),
+                    ),
+                    matchType = MatchType.EXACT,
+                ),
+            ),
+        )
+
+        // Open directly from Browse/Search/Categories without adding to basket yet.
+        vm.openCardDetail(card, initialPlatformId = PlatformId.INSTAMART)
+        advanceUntilIdle()
+        assertEquals(PlatformId.INSTAMART, vm.uiState.value.selectedItemPlatformId)
+        assertEquals("Instamart policy", vm.uiState.value.selectedItemDetails?.returnPolicy)
+
+        // Switch store inside the sheet.
+        vm.selectItemDetailPlatform(PlatformId.BLINKIT)
+        advanceUntilIdle()
+        assertEquals(PlatformId.BLINKIT, vm.uiState.value.selectedItemPlatformId)
+        assertEquals("Blinkit policy", vm.uiState.value.selectedItemDetails?.returnPolicy)
+        assertEquals(listOf(PlatformId.INSTAMART, PlatformId.BLINKIT), detailCalls)
+
+        // Add to basket and open from Basket -> reuses cache without re-fetching.
+        vm.dismissItemDetail()
+        vm.addProduct(card)
+        advanceUntilIdle()
+        vm.openItemDetail(vm.itemKey(card), initialPlatformId = PlatformId.BLINKIT)
+        advanceUntilIdle()
+        assertEquals("Blinkit policy", vm.uiState.value.selectedItemDetails?.returnPolicy)
+        assertEquals(listOf(PlatformId.INSTAMART, PlatformId.BLINKIT), detailCalls)
+    }
 }

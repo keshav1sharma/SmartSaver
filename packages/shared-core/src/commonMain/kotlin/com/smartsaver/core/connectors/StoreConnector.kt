@@ -39,6 +39,14 @@ data class AccountPreferences(
 )
 
 @Serializable
+data class StoreProductDetails(
+    val imageUrls: List<String> = emptyList(),
+    val description: String? = null,
+    val returnPolicy: String? = null,
+    val highlights: Map<String, String> = emptyMap(),
+)
+
+@Serializable
 data class StoreOffer(
     val platformId: PlatformId,
     val catalogId: String,
@@ -50,6 +58,10 @@ data class StoreOffer(
     val inStock: Boolean,
     val imageUrl: String? = null,
     val cartHandle: ProviderCartHandle,
+    val imageUrls: List<String> = emptyList(),
+    val description: String? = null,
+    val returnPolicy: String? = null,
+    val highlights: Map<String, String> = emptyMap(),
 )
 
 @Serializable
@@ -120,4 +132,11 @@ interface StoreConnector {
         context: StoreContext,
     ): CheckoutHandoffDescriptor
     suspend fun signOut()
+
+    suspend fun fetchProductDetails(
+        catalogId: String,
+        cartHandle: ProviderCartHandle,
+        context: StoreContext,
+        pin: DeliveryPin,
+    ): StoreProductDetails? = null
 }

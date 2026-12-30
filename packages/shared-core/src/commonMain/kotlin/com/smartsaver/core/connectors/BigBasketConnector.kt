@@ -147,7 +147,28 @@ class BigBasketConnector(
             url = "$ORIGIN/mapi/v4.2.0/cart/summary/?referrer=home",
             headers = defaultHeaders(),
         )
-        return parseExistingCart(response.body)
+        val fromSummary = if (response.statusCode in 200..299) {
+            parseExistingCart(response.body)
+        } else {
+            emptyList()
+        }
+        if (fromSummary.isNotEmpty()) return fromSummary
+
+        // Fallback: some BigBasket sessions/versions only populate items in basket/detail.
+        val basketHeaders = mutatingHeaders() + mapOf(
+            "Referer" to BASKET_URL,
+            "common-client-static-version" to "101",
+            "Alt-Used" to "www.bigbasket.com",
+        )
+        val basketResp = runCatching {
+            httpClient.post(
+                url = "$ORIGIN/order/v3/basket/detail",
+                body = """{"is_split_order_supported":true,"offer_communication":true,"optional_charges_applied":{}}""",
+                headers = basketHeaders,
+            )
+        }.getOrNull() ?: return emptyList()
+        if (basketResp.statusCode !in 200..299) return emptyList()
+        return parseExistingCart(basketResp.body)
     }
 
     override suspend fun syncCheckoutCart(
@@ -166,8 +187,8 @@ class BigBasketConnector(
         }
         sessionGate.ensureWarmed(platformId, activeWarmMode(), ORIGIN)
 
-        val existingItems = readExistingCart(context, pin)
         syncSignedInAddressIfNeeded(pin)
+        val existingItems = readExistingCart(context, pin)
 
         val existingQtyByProdId = existingItems.associate { it.catalogId to it.quantity }.toMutableMap()
         val desiredQtyByProdId = linkedMapOf<String, Int>()
@@ -184,11 +205,11 @@ class BigBasketConnector(
             for (existing in existingItems) {
                 if (existing.catalogId !in desiredQtyByProdId && existing.quantity > 0) {
                     if (didMutate && delayMs > 0L) delayFn(delayMs)
-                    val decr = decrementItem(existing.catalogId, existing.quantity)
+                    val decr = decrementItem(existing.catalogId, existing.quantity, delayMs)
                     if (decr > 0) {
                         mutations.add(MirroredMutation(existing.catalogId, -decr))
                     }
-                    existingQtyByProdId[existing.catalogId] = 0
+                    existingQtyByProdId[existing.catalogId] = (existing.quantity - decr).coerceAtLeast(0)
                     didMutate = true
                 }
             }
@@ -216,7 +237,7 @@ class BigBasketConnector(
                 didMutate = true
             } else if (delta < 0) {
                 if (didMutate && delayMs > 0L) delayFn(delayMs)
-                val removed = decrementItem(prodId, -delta)
+                val removed = decrementItem(prodId, -delta, delayMs)
                 if (removed > 0) {
                     mutations.add(MirroredMutation(prodId, -removed))
                 }
@@ -261,7 +282,7 @@ class BigBasketConnector(
         for ((idx, mutation) in mutations.reversed().withIndex()) {
             if (idx > 0 && delayMs > 0L) delayFn(delayMs)
             if (mutation.delta > 0) {
-                decrementItem(mutation.prodId, mutation.delta)
+                decrementItem(mutation.prodId, mutation.delta, delayMs)
             } else if (mutation.delta < 0) {
                 incrementWithQtyCapStepDown(
                     prodId = mutation.prodId,
@@ -301,6 +322,73 @@ class BigBasketConnector(
         cookieBridge.persistSetCookies(ORIGIN, expiredCookies)
         httpClient.incrementSessionGeneration()
         sessionGate.markEvicted(platformId)
+    }
+
+    override suspend fun fetchProductDetails(
+        catalogId: String,
+        cartHandle: ProviderCartHandle,
+        context: StoreContext,
+        pin: DeliveryPin,
+    ): StoreProductDetails? = runCatching {
+        val productId = when (cartHandle) {
+            is ProviderCartHandle.Simple -> cartHandle.productId
+            else -> catalogId
+        }.trim()
+        if (productId.isEmpty()) return null
+        val url = "$ORIGIN/pd/$productId/"
+        val resp = httpClient.get(url, headers = defaultHeaders() + ("Accept" to "text/html,*/*"))
+        if (resp.statusCode != 200) return null
+        parseBigBasketProductHtml(resp.body)
+    }.getOrNull()
+
+    private fun parseBigBasketProductHtml(html: String): StoreProductDetails? {
+        val nextMatch = Regex("""<script[^>]+id="__NEXT_DATA__"[^>]*>(.*?)</script>""", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+            .find(html)?.groupValues?.getOrNull(1)
+            ?: return null
+        val root = runCatching { json.parseToJsonElement(nextMatch).jsonObject }.getOrNull() ?: return null
+        val product = root["props"]?.asObjectOrNull()
+            ?.get("pageProps")?.asObjectOrNull()
+            ?.get("productDetails")?.asObjectOrNull()
+            ?.get("children")?.asArrayOrNull()?.firstOrNull()?.asObjectOrNull()
+            ?: root["props"]?.asObjectOrNull()
+                ?.get("pageProps")?.asObjectOrNull()
+                ?.get("product")?.asObjectOrNull()
+            ?: return null
+
+        val images = linkedSetOf<String>()
+        product["images"]?.asArrayOrNull()?.forEach { el ->
+            val obj = el.asObjectOrNull() ?: return@forEach
+            val best = obj["l"]?.asStringOrNull() ?: obj["m"]?.asStringOrNull() ?: obj["s"]?.asStringOrNull()
+            best?.trim()?.takeIf { it.startsWith("http") }?.let(images::add)
+        }
+        val highlights = linkedMapOf<String, String>()
+        var description: String? = null
+        var returnPolicy: String? = null
+
+        product["tabs"]?.asArrayOrNull()?.forEach { tabEl ->
+            val tab = tabEl.asObjectOrNull() ?: return@forEach
+            val title = tab["title"]?.asStringOrNull()?.trim().orEmpty()
+            val content = cleanProductText(tab["content"]?.asStringOrNull()) ?: return@forEach
+            val lower = title.lowercase()
+            when {
+                "return" in lower || "refund" in lower || "replace" in lower -> {
+                    if (returnPolicy == null) returnPolicy = content
+                }
+                "about" in lower || "description" in lower -> {
+                    if (description == null || content.length > description!!.length) description = content
+                }
+                else -> if (title.isNotBlank() && highlights.size < 20) highlights[title] = content
+            }
+        }
+        if (images.isEmpty() && description == null && returnPolicy == null && highlights.isEmpty()) {
+            return null
+        }
+        return StoreProductDetails(
+            imageUrls = images.toList(),
+            description = description,
+            returnPolicy = returnPolicy,
+            highlights = highlights,
+        )
     }
 
     private suspend fun injectGuestLatLngCookie(pin: DeliveryPin) {
@@ -385,21 +473,50 @@ class BigBasketConnector(
         return added
     }
 
-    private suspend fun decrementItem(prodId: String, qty: Int): Int {
+    private suspend fun decrementItem(prodId: String, qty: Int, delayMs: Long = 0L): Int {
         if (qty <= 0) return 0
-        val body = buildJsonObject {
-            put("prod_id", prodId)
-            put("qty", qty)
-            put("_bb_client_type", "PWA")
-            put("first_atb", false)
-            put("inv_info", buildJsonObject {})
-        }.toString()
-        httpClient.post(
-            url = "$ORIGIN/mapi/v4.2.0/c-decr-i/",
-            body = body,
-            headers = mutatingHeaders(),
-        )
-        return qty
+        var remaining = qty
+        var removed = 0
+        var attempts = 0
+        var singleStepFallback = false
+
+        while (remaining > 0 && attempts < qty + 2) {
+            if (attempts > 0 && delayMs > 0L) delayFn(delayMs)
+            attempts += 1
+            val reqQty = if (singleStepFallback) 1 else remaining
+            val body = buildJsonObject {
+                put("prod_id", prodId)
+                put("qty", reqQty)
+                put("_bb_client_type", "PWA")
+                put("first_atb", false)
+                put("inv_info", buildJsonObject {})
+            }.toString()
+            val response = httpClient.post(
+                url = "$ORIGIN/mapi/v4.2.0/c-decr-i/",
+                body = body,
+                headers = mutatingHeaders(),
+            )
+            if (response.statusCode !in 200..299) {
+                if (!singleStepFallback && reqQty > 1) {
+                    singleStepFallback = true
+                    continue
+                }
+                break
+            }
+            val root = runCatching { json.parseToJsonElement(response.body).jsonObject }.getOrNull()
+            val errType = root?.get("errType")?.asStringOrNull()
+                ?: root?.get("error_type")?.asStringOrNull()
+            if (!errType.isNullOrBlank()) {
+                if (!singleStepFallback && reqQty > 1) {
+                    singleStepFallback = true
+                    continue
+                }
+                break
+            }
+            removed += reqQty
+            remaining -= reqQty
+        }
+        return removed
     }
 
     private suspend fun fetchCheckoutOrderSummary(
@@ -517,9 +634,14 @@ class BigBasketConnector(
                 } else {
                     rawTitle
                 }
-                val packText = p["w"]?.asStringOrNull()
-                    ?: p["pack_desc"]?.asStringOrNull()
-                    ?: ""
+                val weightText = p["w"]?.asStringOrNull()?.trim().orEmpty()
+                val packDesc = p["pack_desc"]?.asStringOrNull()?.trim().orEmpty()
+                val packText = when {
+                    weightText.isNotEmpty() && packDesc.isNotEmpty() &&
+                        !weightText.contains(packDesc, ignoreCase = true) -> "$weightText $packDesc"
+                    weightText.isNotEmpty() -> weightText
+                    else -> packDesc
+                }
 
                 val discountObj = p["pricing"]?.asObjectOrNull()?.get("discount")?.asObjectOrNull()
                 val spElem = discountObj?.get("prim_price")?.asObjectOrNull()?.get("sp")
@@ -533,8 +655,52 @@ class BigBasketConnector(
                 val inStock = availObj?.get("in_stock")?.asBooleanOrNull()
                     ?: (availStatus == null || availStatus == "001" || availStatus.equals("A", ignoreCase = true))
 
-                val imageObj = p["images"]?.asArrayOrNull()?.firstOrNull()?.asObjectOrNull()
-                val imageUrl = imageObj?.get("s")?.asStringOrNull() ?: imageObj?.get("m")?.asStringOrNull()
+                val imageUrls = buildList {
+                    p["images"]?.asArrayOrNull()?.forEach { el ->
+                        val imgObj = el.asObjectOrNull() ?: return@forEach
+                        val best = imgObj["l"]?.asStringOrNull()
+                            ?: imgObj["m"]?.asStringOrNull()
+                            ?: imgObj["s"]?.asStringOrNull()
+                        best?.trim()?.takeIf { it.isNotEmpty() }?.let(::add)
+                    }
+                }.distinct()
+                val imageUrl = imageUrls.firstOrNull()
+                val description = cleanProductText(
+                    p["long_desc"]?.asStringOrNull()
+                        ?: p["description"]?.asStringOrNull()
+                        ?: p["additional_info"]?.asStringOrNull(),
+                )
+                val returnPolicy = cleanProductText(
+                    p["return_policy"]?.asStringOrNull()
+                        ?: p["returns_exchange"]?.asStringOrNull(),
+                ) ?: when (p["is_returnable"]?.asBooleanOrNull()) {
+                    true -> "Returnable (check window in BigBasket)"
+                    false -> "Non-returnable item"
+                    null -> null
+                }
+                val highlights = buildMap {
+                    brand?.takeIf { it.isNotBlank() }?.let { put("Brand", it) }
+                    val catObj = p["category"]?.asObjectOrNull()
+                    val catLabel = listOfNotNull(
+                        catObj?.get("tlc_name")?.asStringOrNull(),
+                        catObj?.get("llc_name")?.asStringOrNull(),
+                    ).filter { it.isNotBlank() }.distinct().joinToString(" › ")
+                    if (catLabel.isNotBlank()) put("Category", catLabel)
+                    p["country_of_origin"]?.asStringOrNull()?.trim()?.takeIf { it.isNotEmpty() }
+                        ?.let { put("Country of origin", it) }
+                    p["shelf_life"]?.asStringOrNull()?.trim()?.takeIf { it.isNotEmpty() }
+                        ?.let { put("Shelf life", it) }
+                    p["fssai"]?.asStringOrNull()?.trim()?.takeIf { it.isNotEmpty() }
+                        ?.let { put("FSSAI license", it) }
+                    val ratingObj = p["rating_info"]?.asObjectOrNull()
+                    val avgRating = ratingObj?.get("avg_rating")?.asStringOrNull()
+                        ?: (ratingObj?.get("avg_rating") as? JsonPrimitive)?.doubleOrNull?.toString()
+                    val ratingCount = ratingObj?.get("rating_count")?.asStringOrNull()
+                        ?: ratingObj?.get("rating_count")?.asIntOrNull()?.toString()
+                    if (!avgRating.isNullOrBlank() && avgRating != "0" && avgRating != "0.0") {
+                        put("Rating", if (!ratingCount.isNullOrBlank()) "$avgRating ($ratingCount)" else avgRating)
+                    }
+                }
 
                 offers.add(
                     StoreOffer(
@@ -548,6 +714,10 @@ class BigBasketConnector(
                         inStock = inStock,
                         imageUrl = imageUrl,
                         cartHandle = ProviderCartHandle.Simple(productId = id),
+                        imageUrls = imageUrls,
+                        description = description,
+                        returnPolicy = returnPolicy,
+                        highlights = highlights,
                     ),
                 )
             }
@@ -557,34 +727,88 @@ class BigBasketConnector(
 
     private fun parseExistingCart(rawBody: String): List<PreExistingCartItem> {
         val root = runCatching { json.parseToJsonElement(rawBody).jsonObject }.getOrNull() ?: return emptyList()
-        val cartInfo = root["response"]?.asObjectOrNull()?.get("cart_info")?.asObjectOrNull()
-            ?: root["cart_info"]?.asObjectOrNull()
-            ?: return emptyList()
+        val parsed = linkedMapOf<String, PreExistingCartItem>()
 
-        val itemsArray = cartInfo["items"]?.asArrayOrNull()
-            ?: cartInfo["cart_items"]?.asArrayOrNull()
-            ?: return emptyList()
-
-        return itemsArray.mapNotNull { element ->
-            val obj = element.asObjectOrNull() ?: return@mapNotNull null
-            val prodId = obj["prod_id"]?.asStringOrNull()
-                ?: obj["prod_id"]?.asLongOrNull()?.toString()
-                ?: obj["sku"]?.asStringOrNull()
-                ?: obj["id"]?.asStringOrNull()
-                ?: return@mapNotNull null
-            val title = obj["desc"]?.asStringOrNull()
-                ?: obj["name"]?.asStringOrNull()
-                ?: prodId
-            val qty = obj["qty"]?.asIntOrNull()
-                ?: obj["quantity"]?.asIntOrNull()
-                ?: 1
-            PreExistingCartItem(
-                catalogId = prodId,
-                title = title,
-                quantity = qty,
-                cartHandle = ProviderCartHandle.Simple(prodId),
+        fun addEntry(prodId: String?, title: String?, qty: Int?) {
+            val cleanId = prodId?.trim()?.takeIf { it.isNotEmpty() && it.all(Char::isDigit) }
+                ?: return
+            val cleanQty = (qty ?: 0).takeIf { it > 0 } ?: return
+            if (cleanId in parsed) return
+            parsed[cleanId] = PreExistingCartItem(
+                catalogId = cleanId,
+                title = title?.trim()?.takeIf(String::isNotEmpty) ?: cleanId,
+                quantity = cleanQty,
+                cartHandle = ProviderCartHandle.Simple(cleanId),
             )
         }
+
+        fun collectItemObject(obj: kotlinx.serialization.json.JsonObject, fallbackId: String? = null) {
+            val prodId = obj["prod_id"]?.asStringOrNull()
+                ?: obj["prod_id"]?.asLongOrNull()?.toString()
+                ?: obj["sku_id"]?.asStringOrNull()
+                ?: obj["sku_id"]?.asLongOrNull()?.toString()
+                ?: obj["sku"]?.asStringOrNull()
+                ?: obj["sku"]?.asLongOrNull()?.toString()
+                ?: obj["id"]?.asStringOrNull()
+                ?: obj["id"]?.asLongOrNull()?.toString()
+                ?: fallbackId
+            val title = obj["desc"]?.asStringOrNull()
+                ?: obj["p_desc"]?.asStringOrNull()
+                ?: obj["name"]?.asStringOrNull()
+                ?: obj["title"]?.asStringOrNull()
+            val qty = obj["qty"]?.asIntOrNull()
+                ?: obj["quantity"]?.asIntOrNull()
+                ?: obj["cart_qty"]?.asIntOrNull()
+                ?: obj["num_items"]?.asIntOrNull()
+                ?: obj["count"]?.asIntOrNull()
+            addEntry(prodId, title, qty)
+        }
+
+        fun collectContainer(container: kotlinx.serialization.json.JsonElement?) {
+            when (container) {
+                is kotlinx.serialization.json.JsonArray -> {
+                    container.forEach { el ->
+                        el.asObjectOrNull()?.let { collectItemObject(it) }
+                    }
+                }
+                is kotlinx.serialization.json.JsonObject -> {
+                    // Check well-known nested item collections first.
+                    val nestedListKeys = listOf("items", "cart_items", "qc_items", "products", "skus", "sku_ids")
+                    for (key in nestedListKeys) {
+                        container[key]?.let(::collectContainer)
+                    }
+                    // Also handle SKU-ID keyed maps like {"123456": 2} or {"123456": {"qty": 2, "desc": "..."}}.
+                    for ((key, value) in container) {
+                        if (!key.all(Char::isDigit)) continue
+                        val directQty = value.asIntOrNull()
+                        if (directQty != null) {
+                            addEntry(key, null, directQty)
+                        } else {
+                            value.asObjectOrNull()?.let { obj ->
+                                collectItemObject(obj, fallbackId = key)
+                            }
+                        }
+                    }
+                }
+                else -> Unit
+            }
+        }
+
+        val responseObj = root["response"]?.asObjectOrNull()
+        collectContainer(responseObj?.get("cart_info"))
+        collectContainer(root["cart_info"])
+        collectContainer(responseObj?.get("items"))
+        collectContainer(root["items"])
+        collectContainer(root["basket"])
+        collectContainer(root["qc_info"])
+        collectContainer(responseObj?.get("qc_info"))
+
+        // Also handle sectioned basket/detail payloads (e.g. ec_carts/carts/baskets/sections).
+        for (listKey in listOf("ec_carts", "carts", "baskets", "sections", "ec_info")) {
+            root[listKey]?.asArrayOrNull()?.forEach { collectContainer(it) }
+            responseObj?.get(listKey)?.asArrayOrNull()?.forEach { collectContainer(it) }
+        }
+        return parsed.values.toList()
     }
 
     private fun parseOrderSummaryQuote(

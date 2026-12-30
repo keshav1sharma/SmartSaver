@@ -307,6 +307,114 @@ class BlinkitConnector(
         onSignOutCallback?.invoke()
     }
 
+    override suspend fun fetchProductDetails(
+        catalogId: String,
+        cartHandle: ProviderCartHandle,
+        context: StoreContext,
+        pin: DeliveryPin,
+    ): StoreProductDetails? = runCatching {
+        val productId = when (cartHandle) {
+            is ProviderCartHandle.Simple -> cartHandle.productId
+            else -> catalogId
+        }.trim()
+        if (productId.isEmpty()) return null
+        val tokens = runCatching { tokenProvider() }.getOrNull()
+        val deviceId = extractCookieValue(cookieBridge.getCookieHeader(BASE_URL), DEVICE_ID_COOKIE)
+            ?: tokens?.deviceId?.takeIf { it.isNotBlank() }
+        val headers = buildMap {
+            putAll(defaultHeaders())
+            put("lat", pin.lat.toString())
+            put("lon", pin.lng.toString())
+            put("Referer", "$BASE_URL/prn/x/prid/$productId")
+            if (!deviceId.isNullOrBlank()) put("device_id", deviceId)
+            if (tokens != null) {
+                if (tokens.authKey.isNotBlank()) put("auth_key", tokens.authKey)
+                if (tokens.accessToken.isNotBlank()) put("access_token", tokens.accessToken)
+            }
+        }
+        val response = httpClient.post(
+            url = "$BASE_URL/v1/layout/product/$productId",
+            body = "{}",
+            headers = headers,
+        )
+        if (response.statusCode != 200) return null
+        parseProductDetails(response.body)
+    }.getOrNull()
+
+    private fun parseProductDetails(responseBody: String): StoreProductDetails? {
+        val root = parseJsonObject(responseBody)
+        val snippets = root["response"]?.asObjectOrNull()?.get("snippets")?.asArrayOrNull() ?: return null
+        val images = linkedSetOf<String>()
+        val highlights = linkedMapOf<String, String>()
+        var description: String? = null
+        var returnPolicy: String? = null
+
+        for (snippet in snippets) {
+            val data = snippet.asObjectOrNull()?.get("data")?.asObjectOrNull() ?: continue
+            data["media_container"]?.asObjectOrNull()?.get("items")?.asArrayOrNull()?.forEach { el ->
+                el.asObjectOrNull()?.get("image")?.asObjectOrNull()?.get("url")?.jsonPrimitive?.contentOrNull
+                    ?.trim()?.takeIf { it.startsWith("http") }?.let(images::add)
+            }
+            data["items"]?.asArrayOrNull()?.forEach { el ->
+                val obj = el.asObjectOrNull() ?: return@forEach
+                obj["image"]?.asObjectOrNull()?.get("url")?.jsonPrimitive?.contentOrNull
+                    ?.trim()?.takeIf { it.startsWith("http") }?.let(images::add)
+                val attrTitle = extractText(obj["title"])
+                val attrValue = cleanProductText(
+                    extractText(obj["subtitle"]) ?: extractText(obj["description"]),
+                )
+                if (!attrTitle.isNullOrBlank() && !attrValue.isNullOrBlank()) {
+                    val lower = attrTitle.lowercase()
+                    when {
+                        "return" in lower || "replace" in lower || "refund" in lower -> {
+                            if (returnPolicy == null) returnPolicy = attrValue
+                            highlights[attrTitle] = attrValue
+                        }
+                        "description" in lower || "about" in lower -> {
+                            if (description == null || attrValue.length > description!!.length) {
+                                description = attrValue
+                            }
+                        }
+                        else -> if (highlights.size < 20) highlights[attrTitle] = attrValue
+                    }
+                }
+            }
+            val title = extractText(data["title"])
+            val body = cleanProductText(
+                extractText(data["subtitle"])
+                    ?: extractText(data["subtitle1"])
+                    ?: extractText(data["description"]),
+            )
+            if (!title.isNullOrBlank() && !body.isNullOrBlank()) {
+                val lower = title.lowercase()
+                when {
+                    "return" in lower || "replace" in lower || "refund" in lower -> {
+                        if (returnPolicy == null) returnPolicy = body
+                    }
+                    "description" in lower || "product details" in lower || "key features" in lower -> {
+                        if (description == null || body.length > description!!.length) {
+                            description = body
+                        }
+                    }
+                }
+            }
+            val rightData = extractText(data["right_title"])
+            if (!title.isNullOrBlank() && !rightData.isNullOrBlank() && highlights.size < 20) {
+                highlights[title] = rightData
+            }
+        }
+
+        if (images.isEmpty() && description == null && returnPolicy == null && highlights.isEmpty()) {
+            return null
+        }
+        return StoreProductDetails(
+            imageUrls = images.toList(),
+            description = description,
+            returnPolicy = returnPolicy,
+            highlights = highlights,
+        )
+    }
+
     private suspend fun executeBillRequest(
         body: String,
         pin: DeliveryPin,
@@ -539,14 +647,48 @@ class BlinkitConnector(
             ?: cartItem?.get("unit")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
             ?: ""
 
-        val imageUrl = data["media_container"]?.asObjectOrNull()
-            ?.get("items")?.asArrayOrNull()
-            ?.firstOrNull()?.asObjectOrNull()
-            ?.get("image")?.asObjectOrNull()
-            ?.get("url")?.jsonPrimitive?.contentOrNull
-            ?: data["image"]?.asObjectOrNull()?.get("url")?.jsonPrimitive?.contentOrNull
-            ?: data["image_url"]?.jsonPrimitive?.contentOrNull
-            ?: cartItem?.get("image_url")?.jsonPrimitive?.contentOrNull
+        val imageUrls = buildList {
+            data["media_container"]?.asObjectOrNull()
+                ?.get("items")?.asArrayOrNull()
+                ?.forEach { itemEl ->
+                    itemEl.asObjectOrNull()
+                        ?.get("image")?.asObjectOrNull()
+                        ?.get("url")?.jsonPrimitive?.contentOrNull
+                        ?.trim()
+                        ?.takeIf { it.isNotEmpty() }
+                        ?.let(::add)
+                }
+            data["image"]?.asObjectOrNull()?.get("url")?.jsonPrimitive?.contentOrNull
+                ?.trim()?.takeIf { it.isNotEmpty() }?.let(::add)
+            data["image_url"]?.jsonPrimitive?.contentOrNull
+                ?.trim()?.takeIf { it.isNotEmpty() }?.let(::add)
+            cartItem?.get("image_url")?.jsonPrimitive?.contentOrNull
+                ?.trim()?.takeIf { it.isNotEmpty() }?.let(::add)
+        }.distinct()
+        val imageUrl = imageUrls.firstOrNull()
+        val description = cleanProductText(
+            extractText(data["description"])
+                ?: extractText(data["meta"]?.asObjectOrNull()?.get("description"))
+                ?: extractText(cartItem?.get("description")),
+        )
+        val returnPolicy = cleanProductText(
+            extractText(data["return_policy"])
+                ?: extractText(data["replacement_policy"])
+                ?: extractText(data["meta"]?.asObjectOrNull()?.get("return_policy")),
+        ) ?: when (data["is_returnable"]?.jsonPrimitive?.booleanOrNull ?: data["returnable"]?.jsonPrimitive?.booleanOrNull) {
+            true -> "Returnable (check window in Blinkit)"
+            false -> "Non-returnable item"
+            null -> null
+        }
+        val highlights = buildMap {
+            brand?.takeIf { it.isNotBlank() }?.let { put("Brand", it) }
+            extractText(data["shelf_life"])?.let { put("Shelf life", it) }
+            extractText(data["country_of_origin"])?.let { put("Country of origin", it) }
+            extractText(data["manufacturer_name"] ?: data["manufacturer"])?.let { put("Manufacturer", it) }
+            extractText(data["seller_name"] ?: data["seller"])?.let { put("Seller", it) }
+            extractText(data["category_name"] ?: data["category"])?.let { put("Category", it) }
+            extractText(data["unit_details"])?.let { put("Unit details", it) }
+        }
 
         return StoreOffer(
             platformId = PlatformId.BLINKIT,
@@ -559,6 +701,10 @@ class BlinkitConnector(
             inStock = inStock,
             imageUrl = imageUrl,
             cartHandle = ProviderCartHandle.Simple(productId),
+            imageUrls = imageUrls,
+            description = description,
+            returnPolicy = returnPolicy,
+            highlights = highlights,
         )
     }
 
