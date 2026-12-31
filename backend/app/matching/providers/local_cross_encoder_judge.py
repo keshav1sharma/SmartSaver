@@ -172,17 +172,35 @@ class _OnnxCrossEncoderRuntime:
         self._infer_lock = threading.Lock()
 
     def score_pair(self, text_a: str, text_b: str) -> float:
+        return self.score_pairs_batch([(text_a, text_b)], batch_size=1)[0]
+
+    def score_pairs_batch(
+        self,
+        pairs: list[tuple[str, str]],
+        batch_size: int = 16,
+    ) -> list[float]:
+        if not pairs:
+            return []
+        step = max(1, batch_size)
+        probs: list[float] = []
         with self._infer_lock:
-            enc = self._tokenizer.encode(text_a, text_b)
-            feeds: dict[str, Any] = {
-                "input_ids": self._np.array([enc.ids], dtype=self._np.int64),
-                "attention_mask": self._np.array([enc.attention_mask], dtype=self._np.int64),
-            }
-            if "token_type_ids" in self._input_names:
-                feeds["token_type_ids"] = self._np.array([enc.type_ids], dtype=self._np.int64)
-            outputs = self._session.run(None, feeds)
-        logit = float(self._np.asarray(outputs[0]).reshape(-1)[0])
-        return _sigmoid(logit)
+            for start in range(0, len(pairs), step):
+                chunk = pairs[start : start + step]
+                encs = self._tokenizer.encode_batch(chunk)
+                feeds: dict[str, Any] = {
+                    "input_ids": self._np.array([e.ids for e in encs], dtype=self._np.int64),
+                    "attention_mask": self._np.array(
+                        [e.attention_mask for e in encs], dtype=self._np.int64
+                    ),
+                }
+                if "token_type_ids" in self._input_names:
+                    feeds["token_type_ids"] = self._np.array(
+                        [e.type_ids for e in encs], dtype=self._np.int64
+                    )
+                outputs = self._session.run(None, feeds)
+                logits = self._np.asarray(outputs[0]).reshape(-1)
+                probs.extend(_sigmoid(float(x)) for x in logits)
+        return probs
 
 
 _RUNTIME_CACHE_LOCK = threading.Lock()
@@ -234,7 +252,10 @@ class LocalCrossEncoderJudgeProvider(MatchJudgeProvider):
         num_threads: int = 4,
         cache_dir: str | None = None,
         symmetric: bool = False,
+        inline_enabled: bool = True,
+        batch_size: int = 16,
         scorer: Callable[[str, str], float] | None = None,
+        batch_scorer: Callable[[list[tuple[str, str]]], list[float]] | None = None,
     ) -> None:
         self.model_id = model_id
         self.onnx_file = onnx_file
@@ -244,11 +265,16 @@ class LocalCrossEncoderJudgeProvider(MatchJudgeProvider):
         self.num_threads = num_threads
         self.cache_dir = cache_dir
         self.symmetric = symmetric
+        self.supports_inline_clustering = inline_enabled
+        self.batch_size = max(1, batch_size)
         self._scorer = scorer
+        self._batch_scorer = batch_scorer
 
-    def _score_once_sync(self, text_a: str, text_b: str) -> float:
+    def _score_batch_once_sync(self, pairs: list[tuple[str, str]]) -> list[float]:
+        if self._batch_scorer is not None:
+            return [float(x) for x in self._batch_scorer(pairs)]
         if self._scorer is not None:
-            return float(self._scorer(text_a, text_b))
+            return [float(self._scorer(a, b)) for a, b in pairs]
         runtime = _get_or_load_runtime(
             model_id=self.model_id,
             onnx_file=self.onnx_file,
@@ -257,52 +283,91 @@ class LocalCrossEncoderJudgeProvider(MatchJudgeProvider):
             num_threads=self.num_threads,
             cache_dir=self.cache_dir,
         )
-        return runtime.score_pair(text_a, text_b)
+        return runtime.score_pairs_batch(pairs, batch_size=self.batch_size)
 
-    def _score_sync(self, text_a: str, text_b: str) -> float:
-        score_ab = self._score_once_sync(text_a, text_b)
+    def _score_batch_sync(self, pairs: list[tuple[str, str]]) -> list[float]:
+        if not pairs:
+            return []
         if not self.symmetric:
-            return score_ab
-        score_ba = self._score_once_sync(text_b, text_a)
-        return 0.5 * (score_ab + score_ba)
+            return self._score_batch_once_sync(pairs)
+        reversed_pairs = [(b, a) for a, b in pairs]
+        combined = self._score_batch_once_sync(pairs + reversed_pairs)
+        n = len(pairs)
+        return [0.5 * (combined[i] + combined[n + i]) for i in range(n)]
 
     async def judge_pair(self, pair: JudgeCandidatePair) -> JudgeVerdict:
+        return (await self.judge_pairs_batch([pair]))[0]
+
+    async def judge_pairs_batch(
+        self, pairs: list[JudgeCandidatePair]
+    ) -> list[JudgeVerdict]:
+        if not pairs:
+            return []
+
+        verdicts: list[JudgeVerdict | None] = [None] * len(pairs)
+        to_score_indices: list[int] = []
+        to_score_texts: list[tuple[str, str]] = []
+
         # Enforce deterministic quantity, brand, and conflict guards before CPU inference.
-        parsed_a = parse_sku(pair.title_a, pair.pack_a, pair.brand_a or None)
-        parsed_b = parse_sku(pair.title_b, pair.pack_b, pair.brand_b or None)
-        guard = compare_parsed_skus(parsed_a, parsed_b, min_name_similarity=0.0)
-        if not guard.compatible:
-            return JudgeVerdict(
+        for idx, pair in enumerate(pairs):
+            parsed_a = parse_sku(pair.title_a, pair.pack_a, pair.brand_a or None)
+            parsed_b = parse_sku(pair.title_b, pair.pack_b, pair.brand_b or None)
+            guard = compare_parsed_skus(parsed_a, parsed_b, min_name_similarity=0.0)
+            if not guard.compatible:
+                verdicts[idx] = JudgeVerdict(
+                    is_match=False,
+                    confidence=0.0,
+                    reason=f"local_ce_guard:{guard.rejection_reason}",
+                    estimated_cost_usd=0.0,
+                )
+            else:
+                to_score_indices.append(idx)
+                to_score_texts.append(
+                    (
+                        format_sku_for_cross_encoder(pair.title_a, pair.pack_a, pair.brand_a),
+                        format_sku_for_cross_encoder(pair.title_b, pair.pack_b, pair.brand_b),
+                    )
+                )
+
+        if to_score_texts:
+            try:
+                probs = await asyncio.to_thread(self._score_batch_sync, to_score_texts)
+            except ModuleNotFoundError as exc:
+                err_verdict = JudgeVerdict(
+                    is_match=False,
+                    confidence=0.0,
+                    reason=f"local_ce_missing_dependency:{exc.name}",
+                    estimated_cost_usd=0.0,
+                )
+                for idx in to_score_indices:
+                    verdicts[idx] = err_verdict
+            except Exception as exc:
+                err_verdict = JudgeVerdict(
+                    is_match=False,
+                    confidence=0.0,
+                    reason=f"local_ce_error:{type(exc).__name__}",
+                    estimated_cost_usd=0.0,
+                )
+                for idx in to_score_indices:
+                    verdicts[idx] = err_verdict
+            else:
+                for idx, prob in zip(to_score_indices, probs, strict=True):
+                    is_match = prob >= self.threshold
+                    verdicts[idx] = JudgeVerdict(
+                        is_match=is_match,
+                        confidence=round(max(0.0, min(1.0, prob)), 4),
+                        reason="local_ce_match" if is_match else "local_ce_below_threshold",
+                        estimated_cost_usd=0.0,
+                    )
+
+        return [
+            v
+            if v is not None
+            else JudgeVerdict(
                 is_match=False,
                 confidence=0.0,
-                reason=f"local_ce_guard:{guard.rejection_reason}",
+                reason="local_ce_error:MissingVerdict",
                 estimated_cost_usd=0.0,
             )
-
-        text_a = format_sku_for_cross_encoder(pair.title_a, pair.pack_a, pair.brand_a)
-        text_b = format_sku_for_cross_encoder(pair.title_b, pair.pack_b, pair.brand_b)
-
-        try:
-            prob = await asyncio.to_thread(self._score_sync, text_a, text_b)
-        except ModuleNotFoundError as exc:
-            return JudgeVerdict(
-                is_match=False,
-                confidence=0.0,
-                reason=f"local_ce_missing_dependency:{exc.name}",
-                estimated_cost_usd=0.0,
-            )
-        except Exception as exc:
-            return JudgeVerdict(
-                is_match=False,
-                confidence=0.0,
-                reason=f"local_ce_error:{type(exc).__name__}",
-                estimated_cost_usd=0.0,
-            )
-
-        is_match = prob >= self.threshold
-        return JudgeVerdict(
-            is_match=is_match,
-            confidence=round(max(0.0, min(1.0, prob)), 4),
-            reason="local_ce_match" if is_match else "local_ce_below_threshold",
-            estimated_cost_usd=0.0,
-        )
+            for v in verdicts
+        ]

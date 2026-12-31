@@ -369,3 +369,90 @@ async def test_feedback_quorum_promotion_and_anti_merge_block(
     )
     assert cluster_resp.status_code == 200
     assert len(cluster_resp.json()["clusters"]) == 2
+
+
+@pytest.mark.asyncio
+async def test_inline_local_ce_clusters_cold_request_and_persists_to_tier0(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    from app.matching.providers import LocalCrossEncoderJudgeProvider
+
+    get_rate_limiter().reset()
+    await _seed_platforms(db_session)
+
+    batch_calls = 0
+
+    def fake_batch_scorer(pairs: list[tuple[str, str]]) -> list[float]:
+        nonlocal batch_calls
+        batch_calls += 1
+        return [0.94 if "Pears" in a else 0.03 for a, _b in pairs]
+
+    inline_judge = LocalCrossEncoderJudgeProvider(
+        threshold=0.75,
+        inline_enabled=True,
+        batch_scorer=fake_batch_scorer,
+    )
+    app.dependency_overrides[get_match_judge_provider] = lambda: inline_judge
+    blk_pears = {
+        "catalog_id": "blk-pears",
+        "raw_title": "Pears Pure And Gentle Body Wash",
+        "raw_pack_text": "750 ml",
+        "brand": "Pears",
+    }
+    ins_pears = {
+        "catalog_id": "ins-pears",
+        "raw_title": "Pears Pure & Gentle Shower Gel SuperSaver XL Pump Bottle",
+        "raw_pack_text": "750 ml",
+        "brand": "Pears",
+    }
+    payload = {
+        "query": "pears real",
+        "results_by_platform": {
+            "blinkit": [
+                blk_pears,
+                {
+                    "catalog_id": "blk-guava",
+                    "raw_title": "Real Fruit Power Guava Juice",
+                    "raw_pack_text": "1 L",
+                    "brand": "Real",
+                },
+            ],
+            "instamart": [
+                ins_pears,
+                {
+                    "catalog_id": "ins-grape",
+                    "raw_title": "Real Fruit Power Grape Juice",
+                    "raw_pack_text": "1 L",
+                    "brand": "Real",
+                },
+            ],
+        },
+    }
+    try:
+        r1 = await client.post("/v1/match/cluster", json=payload)
+        assert r1.status_code == 200
+        d1 = r1.json()
+        # Request 1 already gets accurate inline clusters: Pears merged, Guava != Grape separated
+        assert len(d1["clusters"]) == 3
+        assert batch_calls == 1
+
+        # Request 2: Pears hits Tier 0 canonical cache (canonical_sku_id populated)
+        r2 = await client.post(
+            "/v1/match/cluster",
+            json={
+                "query": "pears",
+                "results_by_platform": {
+                    "blinkit": [blk_pears],
+                    "instamart": [ins_pears],
+                },
+            },
+        )
+        assert r2.status_code == 200
+        d2 = r2.json()
+        assert d2["match_freshness"] == "canonical"
+        assert len(d2["clusters"]) == 1
+        assert d2["clusters"][0]["canonical_sku_id"] is not None
+        # Zero additional model calls on Tier 0 hit!
+        assert batch_calls == 1
+    finally:
+        app.dependency_overrides.pop(get_match_judge_provider, None)

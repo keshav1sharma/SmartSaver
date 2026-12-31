@@ -28,6 +28,9 @@ class Settings(BaseSettings):
     local_ce_num_threads: int = 4
     local_ce_cache_dir: str | None = None
     local_ce_symmetric: bool = False
+    local_ce_inline_enabled: bool = True
+    local_ce_inline_max_pairs: int = 30
+    local_ce_batch_size: int = 16
     openai_api_key: str | None = None
     openai_judge_model: str = "gpt-4.1-nano"
     gemini_api_key: str | None = None
