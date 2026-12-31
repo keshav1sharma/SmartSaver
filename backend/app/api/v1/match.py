@@ -52,6 +52,8 @@ def get_match_judge_provider(
             num_threads=settings.local_ce_num_threads,
             cache_dir=settings.local_ce_cache_dir,
             symmetric=settings.local_ce_symmetric,
+            inline_enabled=settings.local_ce_inline_enabled,
+            batch_size=settings.local_ce_batch_size,
         )
     if provider == "openai":
         return OpenAIMatchJudgeProvider(
@@ -79,14 +81,20 @@ async def match_cluster(
     if spend_guard.daily_cap_usd != settings.match_daily_usd_cap:
         spend_guard.configure(settings.match_daily_usd_cap)
 
-    response, cold_pairs = await cluster_search_results(session, payload)
-    if cold_pairs:
+    response, cold_pairs, pre_verified = await cluster_search_results(
+        session,
+        payload,
+        judge=judge,
+        inline_pair_limit=settings.local_ce_inline_max_pairs,
+    )
+    if cold_pairs or pre_verified:
         background_tasks.add_task(
             background_enrich_cold_pairs,
             cold_pairs,
             judge,
             spend_guard,
             get_session_factory(),
+            pre_verified,
         )
     return response
 

@@ -112,7 +112,13 @@ def get_daily_spend_guard() -> DailySpendGuard:
 class MatchJudgeProvider(ABC):
     provider_name: str = "base"
     estimated_cost_per_call_usd: float = 0.0
+    supports_inline_clustering: bool = False
 
     @abstractmethod
     async def judge_pair(self, pair: JudgeCandidatePair) -> JudgeVerdict:
         raise NotImplementedError
+
+    async def judge_pairs_batch(
+        self, pairs: list[JudgeCandidatePair]
+    ) -> list[JudgeVerdict]:
+        return [await self.judge_pair(pair) for pair in pairs]

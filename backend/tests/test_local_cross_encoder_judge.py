@@ -222,6 +222,8 @@ def test_get_match_judge_provider_factory_wires_local_ce() -> None:
         local_ce_num_threads=2,
         local_ce_tokenizer_file="gte_modernbert_149m_v2/tokenizer.json",
         local_ce_symmetric=True,
+        local_ce_inline_enabled=False,
+        local_ce_batch_size=8,
     )
     judge = get_match_judge_provider(settings)
     assert isinstance(judge, LocalCrossEncoderJudgeProvider)
@@ -231,6 +233,8 @@ def test_get_match_judge_provider_factory_wires_local_ce() -> None:
     assert judge.threshold == 0.85
     assert judge.num_threads == 2
     assert judge.symmetric is True
+    assert judge.supports_inline_clustering is False
+    assert judge.batch_size == 8
 
     override = Settings(
         _env_file=None,
@@ -242,3 +246,175 @@ def test_get_match_judge_provider_factory_wires_local_ce() -> None:
     assert judge_override.model_id == "models/gte_modernbert_149m_v2"
     assert judge_override.tokenizer_file == DEFAULT_LOCAL_CE_TOKENIZER_FILE
     assert judge_override.threshold == DEFAULT_LOCAL_CE_THRESHOLD
+    assert judge_override.supports_inline_clustering is True
+    assert judge_override.batch_size == 16
+
+
+@pytest.mark.asyncio
+async def test_judge_pairs_batch_uses_single_batched_call_and_respects_guards() -> None:
+    batch_calls: list[list[tuple[str, str]]] = []
+
+    def fake_batch_scorer(pairs: list[tuple[str, str]]) -> list[float]:
+        batch_calls.append(pairs)
+        return [0.95 if "Butter" in a else 0.12 for a, _b in pairs]
+
+    judge = LocalCrossEncoderJudgeProvider(threshold=0.75, batch_scorer=fake_batch_scorer)
+    pairs = [
+        JudgeCandidatePair(
+            platform_a="blinkit",
+            catalog_id_a="b-1",
+            title_a="Amul Pasteurised Butter",
+            pack_a="500 g",
+            brand_a="Amul",
+            platform_b="zepto",
+            catalog_id_b="z-1",
+            title_b="Amul Butter",
+            pack_b="500 g",
+            brand_b="Amul",
+        ),
+        JudgeCandidatePair(
+            platform_a="blinkit",
+            catalog_id_a="b-2",
+            title_a="Amul Butter",
+            pack_a="100 g",
+            brand_a="Amul",
+            platform_b="zepto",
+            catalog_id_b="z-2",
+            title_b="Amul Butter",
+            pack_b="500 g",
+            brand_b="Amul",
+        ),
+        JudgeCandidatePair(
+            platform_a="blinkit",
+            catalog_id_a="b-3",
+            title_a="Real Fruit Power Guava Juice",
+            pack_a="1 L",
+            brand_a="Real",
+            platform_b="instamart",
+            catalog_id_b="i-3",
+            title_b="Real Fruit Power Grape Juice",
+            pack_b="1 ltr",
+            brand_b="Real",
+        ),
+    ]
+
+    verdicts = await judge.judge_pairs_batch(pairs)
+    assert len(batch_calls) == 1
+    assert len(batch_calls[0]) == 2  # middle qty-mismatch short-circuited by guard
+    assert verdicts[0].is_match is True and verdicts[0].confidence == 0.95
+    assert verdicts[1].is_match is False
+    assert verdicts[1].reason == "local_ce_guard:quantity_mismatch"
+    assert verdicts[2].is_match is False and verdicts[2].confidence == 0.12
+
+
+@pytest.mark.asyncio
+async def test_inline_clustering_prevents_false_merges_and_blocks_transitive_conflicts() -> None:
+    from app.matching.clusterer import _cluster_unmapped_inline, _IndexedItem
+    from app.matching.parser import parse_sku
+    from app.schemas.match import RawPlatformItem
+
+    items = [
+        _IndexedItem(
+            "blinkit",
+            RawPlatformItem(
+                catalog_id="b-pears",
+                raw_title="Pears Pure And Gentle Body Wash",
+                raw_pack_text="750 ml",
+                brand="Pears",
+            ),
+        ),
+        _IndexedItem(
+            "instamart",
+            RawPlatformItem(
+                catalog_id="i-pears",
+                raw_title="Pears Pure & Gentle Shower Gel SuperSaver XL Pump Bottle",
+                raw_pack_text="750 ml",
+                brand="Pears",
+            ),
+        ),
+        _IndexedItem(
+            "blinkit",
+            RawPlatformItem(
+                catalog_id="b-guava",
+                raw_title="Real Fruit Power Guava Juice",
+                raw_pack_text="1 L",
+                brand="Real",
+            ),
+        ),
+        _IndexedItem(
+            "zepto",
+            RawPlatformItem(
+                catalog_id="z-grape",
+                raw_title="Real Fruit Power Grape Juice",
+                raw_pack_text="1 L",
+                brand="Real",
+            ),
+        ),
+    ]
+    parsed_map = {
+        (it.platform_id, it.item.catalog_id): parse_sku(
+            it.item.raw_title, it.item.raw_pack_text, it.item.brand
+        )
+        for it in items
+    }
+
+    def fake_batch_scorer(pairs: list[tuple[str, str]]) -> list[float]:
+        return [0.94 if "Pears" in a else 0.03 for a, _b in pairs]
+
+    judge = LocalCrossEncoderJudgeProvider(threshold=0.75, batch_scorer=fake_batch_scorer)
+    res = await _cluster_unmapped_inline(
+        unmapped=items,
+        parsed_map=parsed_map,
+        anti_merge_set=set(),
+        judge=judge,
+        inline_pair_limit=30,
+    )
+    assert res is not None
+    clusters, pre_verified, overflow = res
+    assert overflow == []
+    # Pears merged into 1 cluster (2 offers); Guava and Grape stay 2 separate singleton clusters
+    assert len(clusters) == 3
+    offer_sets = [
+        {(o.platform_id, o.catalog_id) for o in c.offers}
+        for c in clusters
+    ]
+    assert {("blinkit", "b-pears"), ("instamart", "i-pears")} in offer_sets
+    assert {("blinkit", "b-guava")} in offer_sets
+    assert {("zepto", "z-grape")} in offer_sets
+    assert len(pre_verified) == 1
+    assert pre_verified[0][1].confidence == 0.94
+
+
+@pytest.mark.asyncio
+async def test_inline_clustering_falls_back_cleanly_on_runtime_error() -> None:
+    from app.matching.clusterer import _cluster_unmapped_inline, _IndexedItem
+    from app.matching.parser import parse_sku
+    from app.schemas.match import RawPlatformItem
+
+    items = [
+        _IndexedItem(
+            "blinkit",
+            RawPlatformItem(catalog_id="b-1", raw_title="Tata Salt Iodised", raw_pack_text="1 kg"),
+        ),
+        _IndexedItem(
+            "zepto",
+            RawPlatformItem(catalog_id="z-1", raw_title="Tata Salt", raw_pack_text="1000 g"),
+        ),
+    ]
+    parsed_map = {
+        (it.platform_id, it.item.catalog_id): parse_sku(it.item.raw_title, it.item.raw_pack_text)
+        for it in items
+    }
+
+    def broken_batch(_pairs: list[tuple[str, str]]) -> list[float]:
+        raise ModuleNotFoundError("No module named 'onnxruntime'", name="onnxruntime")
+
+    judge = LocalCrossEncoderJudgeProvider(batch_scorer=broken_batch)
+    res = await _cluster_unmapped_inline(
+        unmapped=items,
+        parsed_map=parsed_map,
+        anti_merge_set=set(),
+        judge=judge,
+        inline_pair_limit=30,
+    )
+    assert res is None
