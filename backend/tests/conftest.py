@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from sqlalchemy.pool import NullPool
 
 from app.config import get_settings
-from app.db.session import Base, get_db_session
+from app.db.session import Base, dispose_engine, get_db_session
 from app.main import app
 
 
@@ -67,13 +67,15 @@ async def db_session() -> AsyncIterator[AsyncSession]:
     engine = create_async_engine(TEST_DATABASE_URL, poolclass=NullPool)
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
 
-    async with session_factory() as session:
-        for table in reversed(Base.metadata.sorted_tables):
-            await session.execute(table.delete())
-        await session.commit()
-        yield session
-
-    await engine.dispose()
+    try:
+        async with session_factory() as session:
+            for table in reversed(Base.metadata.sorted_tables):
+                await session.execute(table.delete())
+            await session.commit()
+            yield session
+    finally:
+        await dispose_engine()
+        await engine.dispose()
 
 
 @pytest_asyncio.fixture
