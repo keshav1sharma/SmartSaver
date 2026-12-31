@@ -29,10 +29,11 @@ Repository rules for humans and automated coding agents working in SmartSaver.
 
 ## Local CPU SKU Matcher (ONNX)
 
-- `MATCH_JUDGE_PROVIDER=local_ce` runs `Alibaba-NLP/gte-reranker-modernbert-base` (`onnx/model_int8.onnx`) on CPU via `onnxruntime` + `tokenizers` with zero PyTorch dependency and `$0` external API cost.
+- `MATCH_JUDGE_PROVIDER=local_ce` runs a fine-tuned INT8 ONNX cross-encoder on CPU via `onnxruntime` + `tokenizers` with zero PyTorch dependency and `$0` external API cost.
 - Install the optional backend extra before enabling: `cd backend && uv sync --extra local-ml`.
-- **Never commit `.onnx` or tokenizer weight files to Git.** Weights (~144 MB) are downloaded lazily from HuggingFace Hub on first inference and cached locally (override path via `LOCAL_CE_CACHE_DIR`).
-- Key environment knobs: `LOCAL_CE_MODEL`, `LOCAL_CE_ONNX_FILE`, `LOCAL_CE_THRESHOLD` (default `0.92`), `LOCAL_CE_NUM_THREADS` (default `4`), `LOCAL_CE_CACHE_DIR`.
+- **Never commit `.onnx` or tokenizer weight files to Git.** Store local fine-tuned weights under gitignored `backend/models/<model_name>/` (e.g., `gte_modernbert_149m_v2`, `deberta_v3_xsmall_71m_v2`) for local dev, and publish to HuggingFace Hub (`backend/scripts/upload_models_hf.py`) or object storage for cloud deployment.
+- `LOCAL_CE_MODEL` accepts either a local directory path (e.g. `models/gte_modernbert_149m_v2`) or a HuggingFace Hub repo ID (downloaded lazily and cached locally; override cache path via `LOCAL_CE_CACHE_DIR`).
+- Key environment knobs: `LOCAL_CE_MODEL`, `LOCAL_CE_ONNX_FILE`, `LOCAL_CE_TOKENIZER_FILE`, `LOCAL_CE_THRESHOLD` (default `0.75`; use `0.85` for stricter precision), `LOCAL_CE_NUM_THREADS` (default `4`), `LOCAL_CE_SYMMETRIC` (default `false`), `LOCAL_CE_CACHE_DIR`.
 
 ## Android Wireless Debugging (ADB)
 
