@@ -18,6 +18,8 @@ class JudgeCandidatePair:
     catalog_id_b: str
     title_b: str
     pack_b: str
+    brand_a: str = ""
+    brand_b: str = ""
 
 
 @dataclass(frozen=True)

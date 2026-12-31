@@ -27,6 +27,13 @@ Repository rules for humans and automated coding agents working in SmartSaver.
 - `make android-build`: build Android debug APK
 - `make check`: run all applicable repository checks
 
+## Local CPU SKU Matcher (ONNX)
+
+- `MATCH_JUDGE_PROVIDER=local_ce` runs `Alibaba-NLP/gte-reranker-modernbert-base` (`onnx/model_int8.onnx`) on CPU via `onnxruntime` + `tokenizers` with zero PyTorch dependency and `$0` external API cost.
+- Install the optional backend extra before enabling: `cd backend && uv sync --extra local-ml`.
+- **Never commit `.onnx` or tokenizer weight files to Git.** Weights (~144 MB) are downloaded lazily from HuggingFace Hub on first inference and cached locally (override path via `LOCAL_CE_CACHE_DIR`).
+- Key environment knobs: `LOCAL_CE_MODEL`, `LOCAL_CE_ONNX_FILE`, `LOCAL_CE_THRESHOLD` (default `0.92`), `LOCAL_CE_NUM_THREADS` (default `4`), `LOCAL_CE_CACHE_DIR`.
+
 ## Android Wireless Debugging (ADB)
 
 When asked to connect to a user's Android device over wireless debugging and install/debug SmartSaver:

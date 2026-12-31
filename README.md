@@ -54,3 +54,20 @@ make db-up
 make check
 make android-build
 ```
+
+### Local CPU SKU Matcher (Optional ONNX Runtime)
+
+The backend ships with an optional, zero-API-cost local CPU cross-encoder judge (`Alibaba-NLP/gte-reranker-modernbert-base`, INT8 ONNX, ~144 MB) that verifies ambiguous cross-store SKU pairs after deterministic quantity/conflict guards. Model weights are **not** committed to the repository; they are downloaded lazily from HuggingFace Hub on first inference into the local HuggingFace cache (or `LOCAL_CE_CACHE_DIR`).
+
+```bash
+cd backend && uv sync --extra local-ml
+```
+
+Enable it in `.env`:
+
+```env
+MATCH_JUDGE_PROVIDER=local_ce
+LOCAL_CE_THRESHOLD=0.92
+# Optional: persist downloaded ONNX weights in a custom directory/volume
+# LOCAL_CE_CACHE_DIR=/var/cache/smartsaver/hf
+```
