@@ -12,9 +12,11 @@ from app.matching.providers.local_cross_encoder_judge import (
     DEFAULT_LOCAL_CE_MODEL,
     DEFAULT_LOCAL_CE_ONNX_FILE,
     DEFAULT_LOCAL_CE_THRESHOLD,
+    DEFAULT_LOCAL_CE_TOKENIZER_FILE,
     LocalCrossEncoderJudgeProvider,
     clear_local_ce_runtime_cache,
     format_sku_for_cross_encoder,
+    resolve_local_ce_files,
 )
 from app.matching.providers.noop_judge import NoopMatchJudgeProvider
 from app.matching.providers.openai_judge import OpenAIMatchJudgeProvider
@@ -23,6 +25,7 @@ __all__ = [
     "DEFAULT_LOCAL_CE_MODEL",
     "DEFAULT_LOCAL_CE_ONNX_FILE",
     "DEFAULT_LOCAL_CE_THRESHOLD",
+    "DEFAULT_LOCAL_CE_TOKENIZER_FILE",
     "DailySpendGuard",
     "GeminiMatchJudgeProvider",
     "JudgeCandidatePair",
@@ -35,5 +38,6 @@ __all__ = [
     "clear_local_ce_runtime_cache",
     "format_sku_for_cross_encoder",
     "get_daily_spend_guard",
+    "resolve_local_ce_files",
     "sanitize_title_for_prompt",
 ]

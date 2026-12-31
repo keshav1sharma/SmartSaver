@@ -46,10 +46,12 @@ def get_match_judge_provider(
         return LocalCrossEncoderJudgeProvider(
             model_id=settings.match_judge_model or settings.local_ce_model,
             onnx_file=settings.local_ce_onnx_file,
+            tokenizer_file=settings.local_ce_tokenizer_file,
             threshold=settings.local_ce_threshold,
             max_length=settings.local_ce_max_length,
             num_threads=settings.local_ce_num_threads,
             cache_dir=settings.local_ce_cache_dir,
+            symmetric=settings.local_ce_symmetric,
         )
     if provider == "openai":
         return OpenAIMatchJudgeProvider(

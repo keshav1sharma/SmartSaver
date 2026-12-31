@@ -60,6 +60,11 @@ DerivedData/
 *.xcodeproj/project.xcworkspace/xcuserdata/
 Pods/
 
+# Local ML model weights (never commit; pull from HuggingFace Hub or object storage)
+backend/models/
+*.onnx
+*.onnx.data
+
 # Logs & temp
 *.log
 tmp/
