@@ -8,6 +8,7 @@ from app.db.session import get_db_session, get_session_factory
 from app.matching.clusterer import (
     background_enrich_cold_pairs,
     cluster_search_results,
+    persist_verified_matches,
     resolve_basket_items,
     submit_match_feedback,
 )
@@ -87,14 +88,17 @@ async def match_cluster(
         judge=judge,
         inline_pair_limit=settings.local_ce_inline_max_pairs,
     )
-    if cold_pairs or pre_verified:
+    if pre_verified:
+        # Persist inline-verified matches before returning so serverless runtimes
+        # (e.g. Cloud Run with request-based CPU throttling) never drop Tier-0 writes.
+        await persist_verified_matches(session, pre_verified)
+    if cold_pairs:
         background_tasks.add_task(
             background_enrich_cold_pairs,
             cold_pairs,
             judge,
             spend_guard,
             get_session_factory(),
-            pre_verified,
         )
     return response
 

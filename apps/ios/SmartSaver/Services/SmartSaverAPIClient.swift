@@ -82,8 +82,8 @@ actor SmartSaverAPIClient {
     init(baseURL: URL = URL(string: "http://127.0.0.1:8000")!) {
         self.baseURL = baseURL
         let config = URLSessionConfiguration.default
-        config.timeoutIntervalForRequest = 3.0
-        config.timeoutIntervalForResource = 4.0
+        config.timeoutIntervalForRequest = 15.0
+        config.timeoutIntervalForResource = 20.0
         self.session = URLSession(configuration: config)
     }
 
@@ -99,12 +99,17 @@ actor SmartSaverAPIClient {
     }
 
     func fetchHealth() async throws -> HealthResponse {
-        let url = baseURL.appendingPathComponent("healthz")
-        let (data, response) = try await session.data(from: url)
-        guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
+        let primaryURL = baseURL.appendingPathComponent("health")
+        let (data, response) = try await session.data(from: primaryURL)
+        if let http = response as? HTTPURLResponse, http.statusCode == 200 {
+            return try JSONDecoder().decode(HealthResponse.self, from: data)
+        }
+        let fallbackURL = baseURL.appendingPathComponent("healthz")
+        let (fallbackData, fallbackResponse) = try await session.data(from: fallbackURL)
+        guard let fallbackHTTP = fallbackResponse as? HTTPURLResponse, fallbackHTTP.statusCode == 200 else {
             throw URLError(.badServerResponse)
         }
-        return try JSONDecoder().decode(HealthResponse.self, from: data)
+        return try JSONDecoder().decode(HealthResponse.self, from: fallbackData)
     }
 
     func fetchConfigs() async throws -> [LocalProviderConfig] {

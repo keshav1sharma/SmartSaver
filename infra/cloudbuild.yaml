@@ -1,0 +1,32 @@
+# Cloud Build configuration to build and push the SmartSaver backend image with pre-baked ONNX weights.
+# Run from the repository root:
+#   gcloud builds submit --config infra/cloudbuild.yaml --substitutions=_IMAGE_URI=asia-south1-docker.pkg.dev/PROJECT_ID/smartsaver/api:latest .
+
+steps:
+  - name: gcr.io/cloud-builders/docker
+    args:
+      - build
+      - -f
+      - backend/Dockerfile
+      - --build-arg
+      - LOCAL_CE_HF_REPO=${_LOCAL_CE_HF_REPO}
+      - --build-arg
+      - LOCAL_CE_MODEL_SUBDIR=${_LOCAL_CE_MODEL_SUBDIR}
+      - --build-arg
+      - BAKE_LOCAL_CE_MODEL=${_BAKE_LOCAL_CE_MODEL}
+      - -t
+      - ${_IMAGE_URI}
+      - .
+
+images:
+  - ${_IMAGE_URI}
+
+substitutions:
+  _IMAGE_URI: ""
+  _LOCAL_CE_HF_REPO: "keshav8k/smartsaver-sku-matcher-v2"
+  _LOCAL_CE_MODEL_SUBDIR: "gte_modernbert_149m_v2"
+  _BAKE_LOCAL_CE_MODEL: "true"
+
+options:
+  # Default Cloud Build machine uses the 2,500 free build-minutes/month tier.
+  logging: CLOUD_LOGGING_ONLY

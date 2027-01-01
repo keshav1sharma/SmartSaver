@@ -357,7 +357,12 @@ class LiveStoreRuntime(
 
     suspend fun refreshAllRemoteConfigs(): RemoteConfigSyncResult {
         val dbStatus = try {
-            val healthResponse = backendHttpClient.get("$_backendBaseUrl/healthz")
+            val primaryHealth = backendHttpClient.get("$_backendBaseUrl/health")
+            val healthResponse = if (primaryHealth.status.value == 404) {
+                backendHttpClient.get("$_backendBaseUrl/healthz")
+            } else {
+                primaryHealth
+            }
             if (!healthResponse.status.isSuccess()) {
                 return RemoteConfigSyncResult(
                     backendOnline = false,

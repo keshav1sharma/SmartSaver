@@ -236,6 +236,26 @@ def clear_local_ce_runtime_cache() -> None:
         _RUNTIME_CACHE.clear()
 
 
+def warmup_local_ce_runtime(
+    model_id: str = DEFAULT_LOCAL_CE_MODEL,
+    onnx_file: str = DEFAULT_LOCAL_CE_ONNX_FILE,
+    tokenizer_file: str = DEFAULT_LOCAL_CE_TOKENIZER_FILE,
+    max_length: int = 128,
+    num_threads: int = 4,
+    cache_dir: str | None = None,
+) -> None:
+    """Eagerly load the ONNX session and run one tiny dummy inference pass at startup."""
+    runtime = _get_or_load_runtime(
+        model_id=model_id,
+        onnx_file=onnx_file,
+        tokenizer_file=tokenizer_file,
+        max_length=max_length,
+        num_threads=num_threads,
+        cache_dir=cache_dir,
+    )
+    runtime.score_pair("Amul Taaza Milk | 500 ml", "Amul Taaza Toned Milk | 500 ml")
+
+
 class LocalCrossEncoderJudgeProvider(MatchJudgeProvider):
     """Zero-API-cost local CPU cross-encoder judge backed by ONNX Runtime."""
 

@@ -148,7 +148,7 @@ private struct KmpCheckoutHandoffDTO: Decodable {
 @MainActor
 final class SharedCoreLiveService {
     private static let backendURLDefaultsKey = "smartsaver_backend_base_url"
-    private static let defaultBackendURL = "http://127.0.0.1:8000"
+    private static let defaultBackendURL = "https://smartsaver-api-tpsif4bbjq-el.a.run.app"
 
     #if canImport(SharedCore)
     private let bridgeBox: SendableBridgeBox

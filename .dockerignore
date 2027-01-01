@@ -1,0 +1,22 @@
+# Keep Docker / Cloud Build context minimal: only backend/ and contracts/configs/providers/ are needed.
+*
+!backend/
+!backend/**
+!contracts/
+!contracts/configs/
+!contracts/configs/providers/
+!contracts/configs/providers/**
+
+# Exclude local dev artifacts, caches, tests, secrets, and local weight copies from backend/
+backend/.venv/
+backend/.pytest_cache/
+backend/.mypy_cache/
+backend/.ruff_cache/
+backend/.env
+backend/.env.*
+backend/models/
+backend/tests/
+backend/scripts/
+**/__pycache__/
+**/*.py[cod]
+**/.DS_Store

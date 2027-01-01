@@ -529,6 +529,21 @@ async def _persist_verified_pair(
         await session.execute(stmt)
 
 
+async def persist_verified_matches(
+    session: AsyncSession,
+    verified_matches: list[tuple[JudgeCandidatePair, JudgeVerdict]],
+) -> int:
+    """Persist already-verified SKU matches to Tier-0 Postgres tables and commit."""
+    persisted = 0
+    for pair, verdict in verified_matches:
+        if verdict.is_match:
+            await _persist_verified_pair(session, pair, verdict)
+            persisted += 1
+    if persisted:
+        await session.commit()
+    return persisted
+
+
 async def background_enrich_cold_pairs(
     pairs: list[JudgeCandidatePair],
     judge: MatchJudgeProvider,
