@@ -17,6 +17,7 @@ from app.matching.providers.local_cross_encoder_judge import (
     clear_local_ce_runtime_cache,
     format_sku_for_cross_encoder,
     resolve_local_ce_files,
+    warmup_local_ce_runtime,
 )
 from app.matching.providers.noop_judge import NoopMatchJudgeProvider
 from app.matching.providers.openai_judge import OpenAIMatchJudgeProvider
@@ -40,4 +41,5 @@ __all__ = [
     "get_daily_spend_guard",
     "resolve_local_ce_files",
     "sanitize_title_for_prompt",
+    "warmup_local_ce_runtime",
 ]

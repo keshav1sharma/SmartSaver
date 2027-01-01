@@ -26,7 +26,11 @@ android {
         }
         release {
             isMinifyEnabled = false
-            buildConfigField("String", "MATCH_API_BASE_URL", "\"https://api.smartsaver.app\"")
+            buildConfigField(
+                "String",
+                "MATCH_API_BASE_URL",
+                "\"https://smartsaver-api-tpsif4bbjq-el.a.run.app\"",
+            )
             buildConfigField("Boolean", "DEFAULT_DEMO_MODE", "false")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),

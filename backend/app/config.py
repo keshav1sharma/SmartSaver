@@ -31,6 +31,7 @@ class Settings(BaseSettings):
     local_ce_inline_enabled: bool = True
     local_ce_inline_max_pairs: int = 30
     local_ce_batch_size: int = 16
+    local_ce_warmup_on_startup: bool = True
     openai_api_key: str | None = None
     openai_judge_model: str = "gpt-4.1-nano"
     gemini_api_key: str | None = None
